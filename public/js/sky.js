@@ -22,6 +22,9 @@ export class SkyWeatherSystem {
     this.weather = 'clear';
     this.lightningFlash = 0;
     this.fancyClouds = true;
+    this.sunWorldPos = new THREE.Vector3();
+    this.sunVisibility = 1.0;
+    this.sunColor = new THREE.Color(0xffe0a3);
 
     this.skyRoot = new THREE.Group();
     this.scene.add(this.skyRoot);
@@ -186,6 +189,14 @@ export class SkyWeatherSystem {
 
     chunkUniforms.uSkyBrightness.value = Math.min(1.15, skyBright);
     chunkUniforms.uSunTint.value.copy(_tmpTint);
+    chunkUniforms.uSunDir.value.set(sunX, Math.max(0.12, sunY), -0.18).normalize();
+    chunkUniforms.uSkyTopCol.value.copy(_tmpSky).multiplyScalar(0.76);
+    chunkUniforms.uSkyHorizCol.value.copy(_tmpSky).lerp(_sunDay, 0.25);
+    chunkUniforms.uRainAmount.value = isRain ? 1.0 : 0.0;
+
+    this.sunWorldPos.set(px + sunX * dist, py + sunY * dist, pz - 12);
+    this.sunVisibility = underwater ? 0 : Math.max(0, Math.min(1, sunY * 2.2)) * (isRain ? 0.15 : 1.0);
+    this.sunColor.copy(_tmpTint);
 
     // Update dynamic entity lights (mobs & players!)
     this.hemiLight.intensity = 0.25 + dayFactor * 0.68;

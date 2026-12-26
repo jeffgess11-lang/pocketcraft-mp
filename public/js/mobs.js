@@ -94,6 +94,22 @@ function part(w, h, d, mat, x, y, z) {
   return m;
 }
 
+// Soft Contact Shadow radial texture shared by all mobs (zero shadow-map overhead!)
+const contactShadowMat = (function makeContactShadowMat() {
+  const c = document.createElement('canvas');
+  c.width = 32; c.height = 32;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(16, 16, 2, 16, 16, 15);
+  g.addColorStop(0, 'rgba(0, 0, 0, 0.52)');
+  g.addColorStop(0.65, 'rgba(0, 0, 0, 0.22)');
+  g.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 32, 32);
+  const tex = new THREE.CanvasTexture(c);
+  return new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+})();
+const contactShadowGeo = new THREE.PlaneGeometry(1, 1);
+
 function buildMobModel(type) {
   const spec = MOB_SPECS[type];
   const root = new THREE.Group();
@@ -176,6 +192,14 @@ function buildMobModel(type) {
     }
   }
 
+  // Grounded soft Contact Shadow disc directly under mob feet
+  const shadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+  shadow.rotation.x = -Math.PI / 2;
+  const sSize = spec.r * 2.35;
+  shadow.scale.set(sSize, sSize, 1);
+  shadow.position.y = 0.03;
+  root.add(shadow);
+
   return { root, head, limbs, materials: [bodyMat, legMat, headSide, faceMat] };
 }
 
@@ -205,7 +229,7 @@ export class EntityManager {
 
   _disposeMob(m) {
     this.scene.remove(m.model.root);
-    m.model.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    m.model.root.traverse((o) => { if (o.geometry && o.geometry !== contactShadowGeo) o.geometry.dispose(); });
     m.model.materials.forEach((mat) => mat.dispose());
   }
 

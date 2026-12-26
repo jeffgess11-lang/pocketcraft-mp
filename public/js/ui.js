@@ -32,7 +32,13 @@ export const DEFAULT_SETTINGS = {
   autoJump: true,
   mouseSens: 1.0,
   hudOpacity: 1.0,
-  hideHud: false
+  hideHud: false,
+  shaderQuality: 2,     // 0=Classic Fast, 1=High PBR, 2=Ultra PBR
+  hdrBloom: true,
+  volumetricLight: true,
+  waterReflections: true,
+  gpuParticles: true,
+  motionBlur: true
 };
 
 export function loadSettings() {
@@ -875,6 +881,12 @@ export class MCPEUI {
     };
 
     if (this.settingsTab === 'video') {
+      addChoice('Graphics Shaders', 'shaderQuality', [[2, 'Ultra PBR'], [1, 'High PBR'], [0, 'Classic Fast']]);
+      addToggle('HDR Bloom (Emissive Glow)', 'hdrBloom');
+      addToggle('Volumetric Light & Fog', 'volumetricLight');
+      addToggle('Planar Water Reflections', 'waterReflections');
+      addToggle('GPU Ambient Particles', 'gpuParticles');
+      addToggle('Motion Blur', 'motionBlur');
       addRange('Render Distance (Chunks)', 'renderDist', 2, 6, 1, (v) => `${v} Chunks`);
       addRange('Field of View (FOV)', 'fov', 60, 100, 2, (v) => `${v}°`);
       addChoice('Camera Perspective', 'perspective', [[0, '1st Person'], [1, '3rd Back'], [2, '3rd Front']]);

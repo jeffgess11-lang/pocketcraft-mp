@@ -3,8 +3,10 @@ import { atlasTex, ATLAS_COLS, crackTextures, drawAnimatedLiquids, steveFaceTex,
 import { ITEMS, getBreakDuration } from './blocks.js';
 import { addItemToSlots } from './crafting.js';
 import { InfiniteWorld, CHUNK_SIZE, WORLD_H, SEA_LEVEL, getSurfaceY, getBiomeAt } from './world.js';
+import { chunkUniforms } from './mesher.js';
 import { SkyWeatherSystem } from './sky.js';
 import { EntityManager } from './mobs.js';
+import { PostFXPipeline, GPUAmbientParticles } from './postfx.js';
 import { sound } from './audio.js';
 import { MCPEUI, AVATAR_COLORS, loadSettings, saveSettings, loadLocalWorlds, saveLocalWorlds } from './ui.js';
 
@@ -137,6 +139,12 @@ class PocketCraftApp {
     };
     this.sky = new SkyWeatherSystem(this.scene, this.hemiLight, this.sunLight);
     this.entities = new EntityManager(this.scene, this.world);
+    this.postfx = new PostFXPipeline(this.renderer);
+    this.gpuParticles = new GPUAmbientParticles(this.scene, 220);
+    this.prevYaw = 0;
+    this.prevPitch = 0;
+    this.motionVelX = 0;
+    this.motionVelY = 0;
     this.ui = new MCPEUI(this);
 
     this._initInputControls();
@@ -179,6 +187,7 @@ class PocketCraftApp {
       this.camera.updateProjectionMatrix();
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.settings.pixelRatioCap));
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+      if (this.postfx) this.postfx.resize(window.innerWidth, window.innerHeight);
     });
   }
 
@@ -253,6 +262,16 @@ class PocketCraftApp {
     const s = this.settings;
     saveSettings(s);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, s.pixelRatioCap));
+    if (this.postfx) {
+      this.postfx.resize(window.innerWidth, window.innerHeight);
+      this.postfx.enabled = (s.shaderQuality > 0) && (s.hdrBloom || s.volumetricLight || s.motionBlur);
+      this.postfx.bloomStrength = s.hdrBloom ? (s.shaderQuality >= 2 ? 0.62 : 0.45) : 0.0;
+      this.postfx.volumetricStrength = s.volumetricLight ? 0.78 : 0.0;
+      this.postfx.motionBlurOn = Boolean(s.motionBlur);
+    }
+    chunkUniforms.uShaderQuality.value = s.shaderQuality;
+    chunkUniforms.uVolumetricOn.value = s.volumetricLight ? 1.0 : 0.0;
+    chunkUniforms.uWaterReflOn.value = s.waterReflections ? 1.0 : 0.0;
     this.camera.fov = s.fov;
     this.camera.updateProjectionMatrix();
     this.sky.fancyClouds = s.fancyClouds;
@@ -1443,13 +1462,22 @@ class PocketCraftApp {
       atlasTex.needsUpdate = true;
     }
 
+    const timeSec = now * 0.001;
+    chunkUniforms.uTime.value = timeSec;
+
     if (!this.inWorld) {
-      // Live Rotating 3D Panorama behind Main Menu!
+      // Live Rotating 3D Panorama behind Main Menu with PBR + Bloom + GPU Particles!
       const ang = now * 0.00014;
       this.camera.position.set(Math.cos(ang) * 14, 78, Math.sin(ang) * 14);
       this.camera.lookAt(0, 68, 0);
       this.sky.update(dt, 0, 74, 0, { underwater: false, biome: 'plains', renderDist: 3 });
-      this.renderer.render(this.scene, this.camera);
+      this.gpuParticles.update(timeSec, 0, 72, 0, { isNight: false, underwater: false, enabled: this.settings.gpuParticles && this.settings.shaderQuality > 0 });
+      this.postfx.render(this.scene, this.camera, {
+        sunWorldPos: this.sky.sunWorldPos,
+        sunVisibility: this.sky.sunVisibility,
+        sunColor: this.sky.sunColor,
+        motionVelX: 0, motionVelY: 0
+      });
       return;
     }
 
@@ -1557,7 +1585,27 @@ class PocketCraftApp {
       });
     }
 
-    this.renderer.render(this.scene, this.camera);
+    // Update GPU Ambient Particles (Sunlit Dust Motes / Night Fireflies / Underwater Bubbles)
+    const isNight = (this.sky.worldTime > 12500 && this.sky.worldTime < 23200);
+    this.gpuParticles.update(timeSec, this.player.x, this.player.y, this.player.z, {
+      isNight, underwater, enabled: this.settings.gpuParticles && this.settings.shaderQuality > 0
+    });
+
+    // Smooth camera angular velocity for directional Motion Blur
+    const dYaw = this.player.yaw - this.prevYaw;
+    const dPitch = this.player.pitch - this.prevPitch;
+    this.prevYaw = this.player.yaw;
+    this.prevPitch = this.player.pitch;
+    this.motionVelX += (dYaw * 0.42 - this.motionVelX) * Math.min(1, dt * 18);
+    this.motionVelY += (dPitch * 0.42 - this.motionVelY) * Math.min(1, dt * 18);
+
+    this.postfx.render(this.scene, this.camera, {
+      sunWorldPos: this.sky.sunWorldPos,
+      sunVisibility: this.sky.sunVisibility,
+      sunColor: this.sky.sunColor,
+      motionVelX: this.motionVelX,
+      motionVelY: this.motionVelY
+    });
   }
 }
 

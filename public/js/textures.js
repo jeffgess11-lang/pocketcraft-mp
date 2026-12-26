@@ -695,6 +695,120 @@ atlasTex.colorSpace = THREE.SRGBColorSpace;
 atlasTex.needsUpdate = true;
 
 // ---------------------------------------------------------------------------
+// Procedural Normal Map Atlas (Sobel per 16x16 tile) & Packed PBR Atlas
+// PBR RGBA: R = Roughness, G = Metallic, B = Emissive, A = Clearcoat
+// ---------------------------------------------------------------------------
+const normalCanvas = document.createElement('canvas');
+normalCanvas.width = ATLAS_SIZE; normalCanvas.height = ATLAS_SIZE;
+const nctx = normalCanvas.getContext('2d');
+
+const pbrCanvas = document.createElement('canvas');
+pbrCanvas.width = ATLAS_SIZE; pbrCanvas.height = ATLAS_SIZE;
+const pctx = pbrCanvas.getContext('2d');
+
+function buildNormalAndPBRAtlases() {
+  const srcImg = actx.getImageData(0, 0, ATLAS_SIZE, ATLAS_SIZE);
+  const src = srcImg.data;
+  const nImg = nctx.createImageData(ATLAS_SIZE, ATLAS_SIZE);
+  const nd = nImg.data;
+  const pImg = pctx.createImageData(ATLAS_SIZE, ATLAS_SIZE);
+  const pd = pImg.data;
+
+  // Material lookup by tile index
+  const metalTiles = new Set([T.iron_block, T.gold_block, T.diamond_block, T.emerald_block, T.nether_reactor]);
+  const oreTiles = new Set([T.iron_ore, T.gold_ore, T.diamond_ore, T.lapis_ore, T.redstone_ore, T.emerald_ore]);
+  const glossyTiles = new Set([T.water, T.ice, T.glass, T.diamond_block, T.gold_block, T.iron_block, T.emerald_block, T.lapis_block, T.obsidian]);
+  const emissiveFull = new Set([T.lava, T.glowstone, T.fire]);
+  const emissivePartial = new Set([T.torch, T.jack_front, T.nether_reactor, T.glowing_obsidian]);
+  const smoothTiles = new Set([T.water, T.ice, T.glass, T.snow, T.clay]);
+  const leafTiles = new Set([T.oak_leaves, T.birch_leaves, T.spruce_leaves, T.tall_grass, T.flower_yellow, T.flower_cyan, T.flower_red, T.sapling, T.sugar_cane, T.wheat]);
+
+  const lumAt = (ox, oy, x, y) => {
+    const wx = ox + ((x + 16) & 15);
+    const wy = oy + ((y + 16) & 15);
+    const i = (wy * ATLAS_SIZE + wx) * 4;
+    return (src[i] * 0.299 + src[i + 1] * 0.587 + src[i + 2] * 0.114) / 255;
+  };
+
+  for (let tileIdx = 0; tileIdx < nextTile; tileIdx++) {
+    const ox = (tileIdx % ATLAS_COLS) * TILE_PX;
+    const oy = Math.floor(tileIdx / ATLAS_COLS) * TILE_PX;
+    const bumpStrength = smoothTiles.has(tileIdx) ? 0.6 : 2.35;
+
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const idx = ((oy + y) * ATLAS_SIZE + (ox + x)) * 4;
+        const r = src[idx], g = src[idx + 1], b = src[idx + 2], a = src[idx + 3];
+        const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
+
+        // 3x3 Sobel normal inside tile bounds (zero neighbor bleed)
+        const tl = lumAt(ox, oy, x - 1, y - 1), t = lumAt(ox, oy, x, y - 1), tr = lumAt(ox, oy, x + 1, y - 1);
+        const l  = lumAt(ox, oy, x - 1, y),                                  ri = lumAt(ox, oy, x + 1, y);
+        const bl = lumAt(ox, oy, x - 1, y + 1), bo = lumAt(ox, oy, x, y + 1), br = lumAt(ox, oy, x + 1, y + 1);
+        const dx = ((tr + 2 * ri + br) - (tl + 2 * l + bl)) * bumpStrength;
+        const dy = ((bl + 2 * bo + br) - (tl + 2 * t + tr)) * bumpStrength;
+        let nx = -dx, ny = dy, nz = 1.0;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nx /= nl; ny /= nl; nz /= nl;
+
+        nd[idx]     = Math.round((nx * 0.5 + 0.5) * 255);
+        nd[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        nd[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        nd[idx + 3] = 255;
+
+        // PBR Material Packing (R=Roughness, G=Metallic, B=Emissive, A=Clearcoat/SSS)
+        let rough = 0.84 - (lum - 0.5) * 0.18;
+        let metal = 0.0;
+        let emis = 0.0;
+        let coat = 0.0;
+
+        if (tileIdx === T.water) { rough = 0.06; coat = 1.0; }
+        else if (tileIdx === T.ice || tileIdx === T.glass) { rough = 0.10; coat = 0.95; }
+        else if (metalTiles.has(tileIdx)) { rough = 0.22 + (1 - lum) * 0.18; metal = 0.86; coat = 0.72; }
+        else if (oreTiles.has(tileIdx)) {
+          // Make shiny ore veins metallic & smooth while host stone stays rough!
+          const sat = (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
+          if (sat > 0.16) { rough = 0.22; metal = 0.78; coat = 0.65; }
+          else { rough = 0.86; }
+        } else if (glossyTiles.has(tileIdx)) { rough = 0.30; coat = 0.65; }
+        else if (leafTiles.has(tileIdx)) { rough = 0.72; coat = 0.25; }
+
+        if (emissiveFull.has(tileIdx)) {
+          emis = tileIdx === T.lava ? (0.75 + lum * 0.25) : 0.92;
+          rough = 0.35;
+        } else if (emissivePartial.has(tileIdx)) {
+          if (tileIdx === T.torch && y <= 5 && a > 128) emis = 1.0;
+          else if (tileIdx === T.jack_front && r > 220 && g > 200) emis = 1.0;
+          else if (tileIdx === T.nether_reactor && b > 200 && g > 170) emis = 0.95;
+          else if (tileIdx === T.glowing_obsidian && r > 180) emis = 0.95;
+        }
+
+        pd[idx]     = Math.max(0, Math.min(255, Math.round(rough * 255)));
+        pd[idx + 1] = Math.max(0, Math.min(255, Math.round(metal * 255)));
+        pd[idx + 2] = Math.max(0, Math.min(255, Math.round(emis * 255)));
+        pd[idx + 3] = Math.max(0, Math.min(255, Math.round(coat * 255)));
+      }
+    }
+  }
+  nctx.putImageData(nImg, 0, 0);
+  pctx.putImageData(pImg, 0, 0);
+}
+
+buildNormalAndPBRAtlases();
+
+export const normalAtlasTex = new THREE.CanvasTexture(normalCanvas);
+normalAtlasTex.magFilter = THREE.NearestFilter;
+normalAtlasTex.minFilter = THREE.NearestFilter;
+normalAtlasTex.generateMipmaps = false;
+normalAtlasTex.needsUpdate = true;
+
+export const pbrAtlasTex = new THREE.CanvasTexture(pbrCanvas);
+pbrAtlasTex.magFilter = THREE.NearestFilter;
+pbrAtlasTex.minFilter = THREE.NearestFilter;
+pbrAtlasTex.generateMipmaps = false;
+pbrAtlasTex.needsUpdate = true;
+
+// ---------------------------------------------------------------------------
 // 10-Stage Progressive Block-Breaking Crack Textures (destroy_stage_0..9)
 // ---------------------------------------------------------------------------
 export const crackTextures = [];
