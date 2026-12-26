@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { atlasTex, ATLAS_COLS, crackTextures, drawAnimatedLiquids, steveFaceTex, actx, TILE_PX } from './textures.js';
-import { ITEMS, getBreakDuration } from './blocks.js';
+import { atlasTex, ATLAS_COLS, crackTextures, drawAnimatedLiquids, steveFaceTex, actx, TILE_PX, loadFaithfulTextures } from './textures.js';
+import { ITEMS, getBreakDuration, clearIconCache } from './blocks.js';
 import { addItemToSlots } from './crafting.js';
 import { InfiniteWorld, CHUNK_SIZE, WORLD_H, SEA_LEVEL, getSurfaceY, getBiomeAt } from './world.js';
 import { chunkUniforms } from './mesher.js';
@@ -151,6 +151,12 @@ class PocketCraftApp {
 
     this._connectWebSocket();
     this._fetchRoomsFallback();
+
+    // Load Faithful 32x Bedrock textures into the 512x512 atlas + regenerate Normal/PBR maps!
+    loadFaithfulTextures(() => {
+      clearIconCache();
+      this.ui.refreshTexturesUI();
+    });
 
     this.lastTime = performance.now();
     this.lastNetSend = 0;
@@ -1468,6 +1474,7 @@ class PocketCraftApp {
 
     if (!this.inWorld) {
       // Live Rotating 3D Panorama behind Main Menu with PBR + Bloom + GPU Particles!
+      this.handGroup.visible = false;
       const ang = now * 0.00014;
       this.camera.position.set(Math.cos(ang) * 14, 78, Math.sin(ang) * 14);
       this.camera.lookAt(0, 68, 0);

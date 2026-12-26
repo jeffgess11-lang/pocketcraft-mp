@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
-export const TILE_PX = 16;
+export const TILE_PX = 32;
 export const ATLAS_COLS = 16;
-export const ATLAS_SIZE = TILE_PX * ATLAS_COLS; // 256x256 -> 256 slots
+export const ATLAS_SIZE = TILE_PX * ATLAS_COLS; // 512x512 -> 256 slots of 32x32
 
 export const T = {};
 let nextTile = 0;
@@ -40,11 +40,11 @@ function makeTile(name, drawFn) {
   const px = (x, y, col) => {
     if (x < 0 || x >= 16 || y < 0 || y >= 16) return;
     actx.fillStyle = col;
-    actx.fillRect(ox + x, oy + y, 1, 1);
+    actx.fillRect(ox + x * 2, oy + y * 2, 2, 2);
   };
   const fill = (x, y, w, h, col) => {
     actx.fillStyle = col;
-    actx.fillRect(ox + x, oy + y, w, h);
+    actx.fillRect(ox + x * 2, oy + y * 2, w * 2, h * 2);
   };
   const noiseFill = (r, g, b, spread, seed, a = 1) => {
     for (let y = 0; y < 16; y++) {
@@ -651,26 +651,26 @@ function buildAtlas() {
 }
 
 export function drawAnimatedLiquids(frame) {
-  // Animated Water tile
+  // Animated Water tile (32x32)
   if (T.water !== undefined) {
     const ox = (T.water % ATLAS_COLS) * TILE_PX;
     const oy = Math.floor(T.water / ATLAS_COLS) * TILE_PX;
-    actx.clearRect(ox, oy, 16, 16);
+    actx.clearRect(ox, oy, 32, 32);
     for (let y = 0; y < 16; y++) {
       for (let x = 0; x < 16; x++) {
         const sy = (y + frame) & 15;
         const wave = Math.sin((x * 0.7 + sy * 0.85)) * 16;
         const h = (pxHash(x, sy, 14) - 0.5) * 16;
         actx.fillStyle = rgb(36 + wave * 0.4, 108 + wave + h, 232 + h * 0.5, 0.76);
-        actx.fillRect(ox + x, oy + y, 1, 1);
+        actx.fillRect(ox + x * 2, oy + y * 2, 2, 2);
       }
     }
   }
-  // Animated Lava tile
+  // Animated Lava tile (32x32)
   if (T.lava !== undefined) {
     const ox = (T.lava % ATLAS_COLS) * TILE_PX;
     const oy = Math.floor(T.lava / ATLAS_COLS) * TILE_PX;
-    actx.clearRect(ox, oy, 16, 16);
+    actx.clearRect(ox, oy, 32, 32);
     for (let y = 0; y < 16; y++) {
       for (let x = 0; x < 16; x++) {
         const sy = (y + Math.floor(frame / 2)) & 15;
@@ -679,7 +679,7 @@ export function drawAnimatedLiquids(frame) {
         if (h > 0.72 || pulse > 0.65) actx.fillStyle = rgb(252, 210 + h * 35, 58);
         else if (h > 0.3) actx.fillStyle = rgb(235, 102 + h * 45, 22);
         else actx.fillStyle = rgb(172, 42, 16);
-        actx.fillRect(ox + x, oy + y, 1, 1);
+        actx.fillRect(ox + x * 2, oy + y * 2, 2, 2);
       }
     }
   }
@@ -735,8 +735,8 @@ function buildNormalAndPBRAtlases() {
     const oy = Math.floor(tileIdx / ATLAS_COLS) * TILE_PX;
     const bumpStrength = smoothTiles.has(tileIdx) ? 0.6 : 2.35;
 
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
+    for (let y = 0; y < TILE_PX; y++) {
+      for (let x = 0; x < TILE_PX; x++) {
         const idx = ((oy + y) * ATLAS_SIZE + (ox + x)) * 4;
         const r = src[idx], g = src[idx + 1], b = src[idx + 2], a = src[idx + 3];
         const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
@@ -777,7 +777,7 @@ function buildNormalAndPBRAtlases() {
           emis = tileIdx === T.lava ? (0.75 + lum * 0.25) : 0.92;
           rough = 0.35;
         } else if (emissivePartial.has(tileIdx)) {
-          if (tileIdx === T.torch && y <= 5 && a > 128) emis = 1.0;
+          if (tileIdx === T.torch && y <= 11 && a > 128) emis = 1.0;
           else if (tileIdx === T.jack_front && r > 220 && g > 200) emis = 1.0;
           else if (tileIdx === T.nether_reactor && b > 200 && g > 170) emis = 0.95;
           else if (tileIdx === T.glowing_obsidian && r > 180) emis = 0.95;
@@ -807,6 +807,74 @@ pbrAtlasTex.magFilter = THREE.NearestFilter;
 pbrAtlasTex.minFilter = THREE.NearestFilter;
 pbrAtlasTex.generateMipmaps = false;
 pbrAtlasTex.needsUpdate = true;
+
+// ---------------------------------------------------------------------------
+// Load Faithful 32x Bedrock PNGs into Atlas & Regenerate Normal + PBR Maps!
+// ---------------------------------------------------------------------------
+const FAITHFUL_TILES = [
+  'grass_top','grass_side','snow_grass_side','dirt','stone','cobble','mossy_cobble','granite','bedrock',
+  'sand','gravel','sandstone_top','sandstone_side','clay','snow','ice','netherrack','obsidian','nether_brick',
+  'oak_log_side','oak_log_top','birch_log_side','birch_log_top','spruce_log_side','planks','birch_planks','spruce_planks',
+  'oak_leaves','birch_leaves','spruce_leaves','brick','stone_bricks','glass','bookshelf','craft_top','craft_side',
+  'furnace_top','furnace_front','tnt_top','tnt_side','glowstone','nether_reactor','slab_top','slab_side',
+  'pumpkin_top','pumpkin_side','pumpkin_front','jack_front','melon_top','melon_side','hay_side','hay_top',
+  'coal_ore','iron_ore','gold_ore','diamond_ore','lapis_ore','redstone_ore','emerald_ore',
+  'iron_block','gold_block','diamond_block','emerald_block','lapis_block',
+  'wool_white','wool_lgray','wool_dgray','wool_black','wool_red','wool_orange','wool_yellow','wool_lime',
+  'wool_green','wool_cyan','wool_lblue','wool_blue','wool_purple','wool_magenta','wool_pink','wool_brown',
+  'torch','ladder','flower_yellow','flower_red','tall_grass','dead_bush','sapling','mushroom_brown','mushroom_red','wheat',
+  'wood_pick','stone_pick','iron_pick','diamond_pick','wood_axe','stone_axe','iron_axe','diamond_axe',
+  'wood_shovel','stone_shovel','iron_shovel','diamond_shovel','wood_sword','stone_sword','iron_sword','diamond_sword',
+  'item_stick','item_coal','item_iron_ingot','item_gold_ingot','item_diamond','item_shears','item_bow',
+  'item_apple','item_bread','item_porkchop','item_steak','item_rotten','item_bone','item_gunpowder','item_bucket',
+  'iron_helmet','iron_chest','iron_legs','iron_boots','diamond_helmet','diamond_chest','diamond_legs','diamond_boots'
+];
+
+const FOLIAGE_TINTS = {
+  oak_leaves:    [0.45, 0.84, 0.34],
+  birch_leaves:  [0.54, 0.86, 0.42],
+  spruce_leaves: [0.34, 0.64, 0.40]
+};
+
+export async function loadFaithfulTextures(onReady) {
+  const scratch = document.createElement('canvas');
+  scratch.width = TILE_PX; scratch.height = TILE_PX;
+  const sctx = scratch.getContext('2d', { willReadFrequently: true });
+  sctx.imageSmoothingEnabled = false;
+
+  await Promise.all(FAITHFUL_TILES.map((name) => new Promise((resolve) => {
+    const tileIdx = T[name];
+    if (tileIdx === undefined) { resolve(); return; }
+    const img = new Image();
+    img.onload = () => {
+      const ox = (tileIdx % ATLAS_COLS) * TILE_PX;
+      const oy = Math.floor(tileIdx / ATLAS_COLS) * TILE_PX;
+      sctx.clearRect(0, 0, TILE_PX, TILE_PX);
+      sctx.drawImage(img, 0, 0, TILE_PX, TILE_PX);
+      const tint = FOLIAGE_TINTS[name];
+      if (tint) {
+        const d = sctx.getImageData(0, 0, TILE_PX, TILE_PX);
+        for (let i = 0; i < d.data.length; i += 4) {
+          d.data[i]     = Math.min(255, Math.round(d.data[i] * tint[0]));
+          d.data[i + 1] = Math.min(255, Math.round(d.data[i + 1] * tint[1]));
+          d.data[i + 2] = Math.min(255, Math.round(d.data[i + 2] * tint[2]));
+        }
+        sctx.putImageData(d, 0, 0);
+      }
+      actx.clearRect(ox, oy, TILE_PX, TILE_PX);
+      actx.drawImage(scratch, ox, oy);
+      resolve();
+    };
+    img.onerror = () => resolve();
+    img.src = `/textures/faithful/${name}.png`;
+  })));
+
+  buildNormalAndPBRAtlases();
+  atlasTex.needsUpdate = true;
+  normalAtlasTex.needsUpdate = true;
+  pbrAtlasTex.needsUpdate = true;
+  if (onReady) onReady();
+}
 
 // ---------------------------------------------------------------------------
 // 10-Stage Progressive Block-Breaking Crack Textures (destroy_stage_0..9)

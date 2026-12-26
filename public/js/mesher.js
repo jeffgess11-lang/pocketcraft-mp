@@ -215,13 +215,14 @@ const CHUNK_FRAG = `
     float NoV = max(dot(N, V), 0.0);
     vec3 fresnel = F0 + (1.0 - F0) * pow(1.0 - NoV, 4.0);
 
-    // Direct PBR Diffuse + GGX Specular + IBL Reflection
+    // Direct PBR Diffuse + GGX Specular + Quadratic-Roughness IBL Reflection
     vec3 kD = (1.0 - fresnel) * (1.0 - metallic);
-    float spec = ggxSpec(N, V, L, roughness) * NdotL * sunVis * 0.38;
+    float spec = ggxSpec(N, V, L, roughness) * NdotL * sunVis * 0.32 * (1.0 - roughness * 0.7);
     vec3 direct = (kD * albedo * (uSunTint * diffSun + hemiAmb + blkLight)) + (uSunTint * fresnel * spec);
-    vec3 iblRefl = iblEnv * fresnel * (1.0 - roughness) * (0.22 + 0.78 * skyL);
+    float reflMask = (1.0 - roughness) * (1.0 - roughness);
+    vec3 iblRefl = iblEnv * fresnel * reflMask * (0.22 + 0.78 * skyL);
 
-    vec3 color = direct + iblRefl * 0.65 + albedo * vec3(0.045, 0.05, 0.065) * aoShade;
+    vec3 color = direct + iblRefl * 0.65 + albedo * vec3(0.095, 0.105, 0.125) * aoShade;
 
     // 4. Clearcoat Specular Lobe (Ice, Glass, Gems, Wet Stone)
     if (uShaderQuality > 1.5 && clearcoat > 0.15) {
@@ -269,9 +270,9 @@ const CHUNK_FRAG = `
       color += vec3(0.45, 0.82, 1.0) * caust * 0.55;
     }
 
-    // 9. Atmospheric Fresnel Rim Light along block edges
+    // 9. Atmospheric Fresnel Rim Light (stronger on smooth/glossy surfaces, subtle on matte terrain)
     if (uShaderQuality > 1.5 && matFlag < 0.5) {
-      float rim = pow(1.0 - NoV, 3.6) * sunVis * 0.22;
+      float rim = pow(1.0 - NoV, 4.0) * sunVis * 0.18 * (1.0 - roughness * 0.75);
       color += uSunTint * rim;
     }
 

@@ -222,6 +222,10 @@ export function getBreakDuration(blockId, heldItemId, gameMode) {
 // ---------------------------------------------------------------------------
 const iconCache = new Map();
 
+export function clearIconCache() {
+  iconCache.clear();
+}
+
 export function getItemIconCanvas(id) {
   if (iconCache.has(id)) return iconCache.get(id);
   const item = ITEMS[id];

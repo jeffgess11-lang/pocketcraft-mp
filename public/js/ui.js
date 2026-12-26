@@ -111,8 +111,14 @@ export class MCPEUI {
   _paintStaticIcons() {
     const bc = document.getElementById('icon-break');
     const bctx = bc.getContext('2d');
+    bctx.clearRect(0, 0, 16, 16);
     bctx.imageSmoothingEnabled = false;
     drawTileSlice(bctx, T.iron_pick, 0, 0, 16, 16);
+  }
+
+  refreshTexturesUI() {
+    this._paintStaticIcons();
+    this.renderHotbar();
   }
 
   showToast(msg) {
