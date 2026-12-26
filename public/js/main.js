@@ -141,10 +141,6 @@ class PocketCraftApp {
     this.entities = new EntityManager(this.scene, this.world);
     this.postfx = new PostFXPipeline(this.renderer);
     this.gpuParticles = new GPUAmbientParticles(this.scene, 220);
-    this.prevYaw = 0;
-    this.prevPitch = 0;
-    this.motionVelX = 0;
-    this.motionVelY = 0;
     this.ui = new MCPEUI(this);
 
     this._initInputControls();
@@ -174,7 +170,7 @@ class PocketCraftApp {
     this.scene.background = new THREE.Color(0x78a7ff);
     this.scene.fog = new THREE.FogExp2(0x78a7ff, 0.011);
 
-    this.camera = new THREE.PerspectiveCamera(this.settings.fov, window.innerWidth / window.innerHeight, 0.08, 220);
+    this.camera = new THREE.PerspectiveCamera(this.settings.fov, window.innerWidth / window.innerHeight, 0.08, 280);
     this.scene.add(this.camera);
 
     this.hemiLight = new THREE.HemisphereLight(0xe8f3ff, 0x6f7466, 0.85);
@@ -264,10 +260,9 @@ class PocketCraftApp {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, s.pixelRatioCap));
     if (this.postfx) {
       this.postfx.resize(window.innerWidth, window.innerHeight);
-      this.postfx.enabled = (s.shaderQuality > 0) && (s.hdrBloom || s.volumetricLight || s.motionBlur);
-      this.postfx.bloomStrength = s.hdrBloom ? (s.shaderQuality >= 2 ? 0.62 : 0.45) : 0.0;
-      this.postfx.volumetricStrength = s.volumetricLight ? 0.78 : 0.0;
-      this.postfx.motionBlurOn = Boolean(s.motionBlur);
+      this.postfx.enabled = (s.shaderQuality > 0) && (s.hdrBloom || s.volumetricLight);
+      this.postfx.bloomStrength = s.hdrBloom ? (s.shaderQuality >= 2 ? 0.65 : 0.45) : 0.0;
+      this.postfx.volumetricStrength = s.volumetricLight ? 0.85 : 0.0;
     }
     chunkUniforms.uShaderQuality.value = s.shaderQuality;
     chunkUniforms.uVolumetricOn.value = s.volumetricLight ? 1.0 : 0.0;
@@ -1091,17 +1086,23 @@ class PocketCraftApp {
     });
     window.addEventListener('keyup', (e) => { this.keys[e.key.toLowerCase()] = false; });
 
+    const tryPointerLock = () => {
+      try {
+        const p = this.canvas.requestPointerLock && this.canvas.requestPointerLock();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch {}
+    };
     const lockDesk = (e) => {
       if (!this.inWorld || e.button !== 0) return;
       sound.unlock();
-      if (!document.pointerLockElement && this.canvas.requestPointerLock) this.canvas.requestPointerLock();
+      if (!document.pointerLockElement) tryPointerLock();
     };
     leftZone.addEventListener('mousedown', lockDesk);
     rightZone.addEventListener('mousedown', lockDesk);
     this.canvas.addEventListener('mousedown', (e) => {
       if (!this.inWorld) return;
       sound.unlock();
-      if (!document.pointerLockElement) { if (e.button === 0 && this.canvas.requestPointerLock) this.canvas.requestPointerLock(); return; }
+      if (!document.pointerLockElement) { if (e.button === 0) tryPointerLock(); return; }
       if (e.button === 0) this.startMiningOrAttack();
       else if (e.button === 2) this.doUseOrPlace();
     });
@@ -1475,8 +1476,7 @@ class PocketCraftApp {
       this.postfx.render(this.scene, this.camera, {
         sunWorldPos: this.sky.sunWorldPos,
         sunVisibility: this.sky.sunVisibility,
-        sunColor: this.sky.sunColor,
-        motionVelX: 0, motionVelY: 0
+        sunColor: this.sky.sunColor
       });
       return;
     }
@@ -1591,20 +1591,10 @@ class PocketCraftApp {
       isNight, underwater, enabled: this.settings.gpuParticles && this.settings.shaderQuality > 0
     });
 
-    // Smooth camera angular velocity for directional Motion Blur
-    const dYaw = this.player.yaw - this.prevYaw;
-    const dPitch = this.player.pitch - this.prevPitch;
-    this.prevYaw = this.player.yaw;
-    this.prevPitch = this.player.pitch;
-    this.motionVelX += (dYaw * 0.42 - this.motionVelX) * Math.min(1, dt * 18);
-    this.motionVelY += (dPitch * 0.42 - this.motionVelY) * Math.min(1, dt * 18);
-
     this.postfx.render(this.scene, this.camera, {
       sunWorldPos: this.sky.sunWorldPos,
       sunVisibility: this.sky.sunVisibility,
-      sunColor: this.sky.sunColor,
-      motionVelX: this.motionVelX,
-      motionVelY: this.motionVelY
+      sunColor: this.sky.sunColor
     });
   }
 }

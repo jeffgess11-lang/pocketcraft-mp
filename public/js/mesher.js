@@ -3,7 +3,7 @@ import { ITEMS } from './blocks.js';
 import { atlasTex, normalAtlasTex, pbrAtlasTex, ATLAS_COLS } from './textures.js';
 
 const CHUNK_SIZE = 16;
-const WORLD_H = 128;
+const WORLD_H = 160;
 
 // ---------------------------------------------------------------------------
 // Vibrant Visuals PBR + Normal Mapping + SSS + Caustics + Planar Water +
@@ -244,6 +244,7 @@ const CHUNK_FRAG = `
       float r2 = sin(wp.x * 3.7 - uTime * 2.6 + wp.y * 2.7) * 0.5;
       vec3 wN = normalize(vec3((r1 + r2) * 0.065 * waveFade, 1.0, (r1 - r2) * 0.065 * waveFade));
       vec3 wR = reflect(-V, wN);
+      wR.y = abs(wR.y) + 0.02; // Pure sky/sun reflection — prevents dark ground-dip spots!
       float wFres = clamp(0.14 + 0.86 * pow(1.0 - max(dot(wN, V), 0.0), 4.0), 0.0, 1.0);
       vec3 planarRefl = sampleIBL(wR, L);
       float sunSparkle = ggxSpec(wN, V, L, 0.05) * sunVis * 0.65;

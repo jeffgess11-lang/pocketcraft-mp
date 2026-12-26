@@ -3,7 +3,7 @@ import { ITEMS } from './blocks.js';
 import { buildChunkGeometry } from './mesher.js';
 
 export const CHUNK_SIZE = 16;
-export const WORLD_H = 128;
+export const WORLD_H = 160;
 export const SEA_LEVEL = 62;
 
 // ---------------------------------------------------------------------------
@@ -59,52 +59,71 @@ function fbm2(seed, x, z, octaves = 4) {
   return val / norm;
 }
 
+function ridgedFbm2(seed, x, z, octaves = 4) {
+  let val = 0, amp = 0.5, freq = 1, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    const n = valueNoise2D(seed + i * 131, x * freq, z * freq);
+    const r = 1.0 - Math.abs(n * 2.0 - 1.0);
+    val += (r * r) * amp;
+    norm += amp;
+    amp *= 0.52;
+    freq *= 2.05;
+  }
+  return val / norm;
+}
+
 export function getBiomeAt(seed, x, z) {
-  const cont = fbm2(seed + 11, x * 0.0045, z * 0.0045, 3);
-  if (cont < 0.36) return 'ocean';
-  const temp = fbm2(seed + 509, x * 0.0038, z * 0.0038, 3);
-  const moist = fbm2(seed + 821, x * 0.0042, z * 0.0042, 3);
-  if (cont > 0.70) return temp < 0.36 ? 'snow_mountains' : 'mountains';
-  if (temp > 0.66 && moist < 0.48) return 'desert';
+  const cont = fbm2(seed + 11, x * 0.0055, z * 0.0055, 3);
+  const lakeField = fbm2(seed + 317, x * 0.011, z * 0.011, 3);
+  const ridge = ridgedFbm2(seed + 47, x * 0.0095, z * 0.0095, 4);
+  if (cont < 0.34 || lakeField < 0.30) return 'deep_lake';
+  const temp = fbm2(seed + 509, x * 0.0042, z * 0.0042, 3);
+  const moist = fbm2(seed + 821, x * 0.0045, z * 0.0045, 3);
+  if (ridge > 0.62 || cont > 0.64) return temp < 0.42 ? 'snow_mountains' : 'mountains';
+  if (temp > 0.68 && moist < 0.46) return 'desert';
   if (temp < 0.34) return 'snow';
-  if (moist > 0.58) return temp > 0.50 ? 'birch_forest' : 'forest';
+  if (moist > 0.56) return temp > 0.50 ? 'birch_forest' : 'forest';
   return 'plains';
 }
 
 export function getSurfaceY(seed, worldType, x, z) {
   if (worldType === 'flat') return 4;
-  const cont = fbm2(seed + 11, x * 0.0045, z * 0.0045, 3);
-  const hills = fbm2(seed + 73, x * 0.015, z * 0.015, 4);
-  const detail = fbm2(seed + 193, x * 0.045, z * 0.045, 2);
-  const river = Math.abs(fbm2(seed + 317, x * 0.006, z * 0.006, 3) - 0.5);
+  const cont = fbm2(seed + 11, x * 0.0055, z * 0.0055, 3);
+  const ridge = ridgedFbm2(seed + 47, x * 0.0095, z * 0.0095, 4);
+  const hills = fbm2(seed + 73, x * 0.016, z * 0.016, 4);
+  const detail = fbm2(seed + 193, x * 0.048, z * 0.048, 2);
+  const lakeField = fbm2(seed + 317, x * 0.011, z * 0.011, 3);
+  const river = Math.abs(fbm2(seed + 419, x * 0.0065, z * 0.0065, 3) - 0.5);
 
-  let h;
-  if (cont < 0.36) {
-    const t = cont / 0.36;
-    h = 40 + t * 21 + (hills - 0.5) * 6;
-  } else if (cont < 0.43) {
-    const t = (cont - 0.36) / 0.07;
-    h = 61 + t * 4 + (detail - 0.5) * 2;
-  } else if (cont > 0.70) {
-    const t = (cont - 0.70) / 0.30;
-    h = 67 + t * 34 + (hills - 0.4) * 18 + (detail - 0.5) * 5;
-  } else {
-    const t = (cont - 0.43) / 0.27;
-    h = 65 + t * 8 + (hills - 0.45) * 13 + (detail - 0.5) * 3;
+  // Massive soaring ridged mountains + lush rolling valleys
+  let h = 65 + (hills - 0.45) * 20 + (detail - 0.5) * 4;
+
+  const mtnMask = Math.max(0, (cont - 0.46) / 0.54);
+  const peakBoost = Math.pow(ridge, 1.55) * (26 + mtnMask * 72);
+  h += peakBoost;
+
+  // Deep crystal lakes, fjords & oceans (plunging down to y ~ 24!)
+  if (cont < 0.34) {
+    const ot = (0.34 - cont) / 0.34;
+    h -= ot * ot * 44;
+  }
+  if (lakeField < 0.35) {
+    const lt = (0.35 - lakeField) / 0.35;
+    h -= lt * lt * 40;
+  }
+  if (river < 0.055) {
+    const rt = 1 - river / 0.055;
+    h -= rt * rt * 18;
   }
 
-  if (river < 0.045 && cont >= 0.38) {
-    const rt = 1 - river / 0.045;
-    h -= rt * rt * 11;
-  }
-
+  // Scenic spawn overlook plateau at (0, 0)
   const distSq = x * x + z * z;
   if (distSq < 196) {
     const t = Math.max(0, 1 - distSq / 196);
-    const target = Math.max(h, SEA_LEVEL + 4);
-    h = h * (1 - t * 0.75) + target * (t * 0.75);
+    const target = 69;
+    h = h * (1 - t * 0.78) + target * (t * 0.78);
   }
-  return Math.max(6, Math.min(WORLD_H - 12, Math.floor(h)));
+  return Math.max(8, Math.min(WORLD_H - 12, Math.floor(h)));
 }
 
 // ---------------------------------------------------------------------------
@@ -287,25 +306,55 @@ export class InfiniteWorld {
               else if (topY > 86 && (biome === 'mountains' || biome === 'snow_mountains')) setL(lx, y, lz, 3);
               else setL(lx, y, lz, 2);
             } else {
-              // Surface block
+              // Surface block (dramatic alpine stone cliffs & snow-capped summits!)
               if (topY < SEA_LEVEL) {
                 const bed = hash2(this.seed + 77, wx, wz);
-                setL(lx, y, lz, bed > 0.85 ? 8 : bed < 0.25 ? 6 : 5);
+                setL(lx, y, lz, bed > 0.84 ? 8 : bed < 0.28 ? 6 : 5);
               } else if (topY <= SEA_LEVEL + 1 || biome === 'desert') {
                 setL(lx, y, lz, 5); // Sand beach / Desert
-              } else if (biome === 'snow' || biome === 'snow_mountains' || topY >= 92) {
-                setL(lx, y, lz, topY >= 94 ? 9 : 73); // Snow block / Snowy grass
-              } else if (biome === 'mountains' && topY >= 84) {
-                setL(lx, y, lz, 3); // Exposed cliff stone
+              } else if (topY >= 104 || (topY >= 95 && (biome === 'snow' || biome === 'snow_mountains'))) {
+                setL(lx, y, lz, 9); // Bright Snow-capped Alpine Peaks!
+              } else if (topY >= 86) {
+                // Steep dramatic exposed stone & granite cliffs with snow ledges
+                const cliffRoll = hash2(this.seed + 143, wx, wz);
+                setL(lx, y, lz, topY >= 98 ? 73 : (cliffRoll > 0.72 ? 74 : 3));
+              } else if (biome === 'snow' || biome === 'snow_mountains') {
+                setL(lx, y, lz, 73); // Snowy grass
               } else {
                 setL(lx, y, lz, 1); // Lush Grass Block
               }
             }
           }
 
-          // Water fill up to SEA_LEVEL (freeze top layer in Snow biomes!)
+          // Dramatic 3D Mountain Cliff Overhangs & Floating Arches on tall peaks!
+          if (topY > 82 && topY < WORLD_H - 16) {
+            for (let oy = topY + 2; oy <= Math.min(WORLD_H - 6, topY + 12); oy++) {
+              const arch = valueNoise3D(this.seed + 1237, wx * 0.055, oy * 0.08, wz * 0.055);
+              if (arch > 0.79) {
+                setL(lx, oy, lz, oy > 102 ? 9 : 3);
+              }
+            }
+          }
+
+          // Water fill up to SEA_LEVEL (deep crystal lakes & frozen alpine ponds!)
           for (let y = topY + 1; y <= SEA_LEVEL; y++) {
             setL(lx, y, lz, (y === SEA_LEVEL && (biome === 'snow' || biome === 'snow_mountains')) ? 10 : 12);
+          }
+        }
+      }
+
+      // Dramatic Mountain Waterfalls cascading down cliffs into valleys/lakes!
+      if (hash2(this.seed + 2441, cx, cz) > 0.62) {
+        let bestX = -1, bestZ = -1, bestH = 88;
+        for (let lz = 2; lz < CHUNK_SIZE - 2; lz++) {
+          for (let lx = 2; lx < CHUNK_SIZE - 2; lx++) {
+            const h = heights[lz * CHUNK_SIZE + lx];
+            if (h > bestH && h < 126) { bestH = h; bestX = lx; bestZ = lz; }
+          }
+        }
+        if (bestX >= 0) {
+          for (let wy = bestH; wy >= SEA_LEVEL; wy--) {
+            if (getL(bestX, wy, bestZ) === 0 || wy >= bestH - 2) setL(bestX, wy, bestZ, 12);
           }
         }
       }

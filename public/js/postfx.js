@@ -40,7 +40,7 @@ const BLUR_FRAG = `
   }
 `;
 
-// Pass 4: Final Composite (HDR Bloom + Volumetric Sun Shafts + Motion Blur + ACES Filmic)
+// Pass 4: Final Composite (HDR Bloom + Volumetric Sun Shafts + ACES Filmic)
 const COMPOSITE_FRAG = `
   precision highp float;
   uniform sampler2D tScene;
@@ -50,8 +50,6 @@ const COMPOSITE_FRAG = `
   uniform vec2 uSunScreen;
   uniform float uSunVis;
   uniform vec3 uSunColor;
-  uniform vec2 uMotionVel;
-  uniform float uMotionBlurOn;
   varying vec2 vUv;
 
   vec3 acesFilm(vec3 x) {
@@ -60,24 +58,12 @@ const COMPOSITE_FRAG = `
   }
 
   void main() {
-    // 1. Directional Motion Blur from camera angular velocity
-    vec3 sceneCol;
-    if (uMotionBlurOn > 0.5 && length(uMotionVel) > 0.0004) {
-      vec2 vel = clamp(uMotionVel, vec2(-0.024), vec2(0.024));
-      sceneCol  = texture2D(tScene, vUv).rgb * 0.34;
-      sceneCol += texture2D(tScene, clamp(vUv + vel * 0.35, 0.001, 0.999)).rgb * 0.22;
-      sceneCol += texture2D(tScene, clamp(vUv - vel * 0.35, 0.001, 0.999)).rgb * 0.22;
-      sceneCol += texture2D(tScene, clamp(vUv + vel * 0.75, 0.001, 0.999)).rgb * 0.11;
-      sceneCol += texture2D(tScene, clamp(vUv - vel * 0.75, 0.001, 0.999)).rgb * 0.11;
-    } else {
-      sceneCol = texture2D(tScene, vUv).rgb;
-    }
-
-    // 2. HDR Emissive Bloom
+    // 1. Crisp Scene + HDR Emissive Bloom
+    vec3 sceneCol = texture2D(tScene, vUv).rgb;
     vec3 bloomCol = texture2D(tBloom, vUv).rgb * uBloomStrength;
     vec3 col = sceneCol + bloomCol;
 
-    // 3. Screen-Space Volumetric Sun Shafts (God Rays)
+    // 2. Screen-Space Volumetric Sun Shafts (God Rays)
     if (uVolumetricStrength > 0.01 && uSunVis > 0.02) {
       vec2 delta = (vUv - uSunScreen) * 0.11;
       vec2 sampleUv = vUv;
@@ -90,15 +76,14 @@ const COMPOSITE_FRAG = `
         illum *= 0.80;
       }
       float sunDist = length(vUv - uSunScreen);
-      float radial = exp(-sunDist * 2.2);
-      col += (rays * 0.14 + uSunColor * radial * 0.16) * uVolumetricStrength * uSunVis;
+      float radial = exp(-sunDist * 2.0);
+      col += (rays * 0.16 + uSunColor * radial * 0.20) * uVolumetricStrength * uSunVis;
     }
 
-    // 4. ACES Filmic Tone Mapping + subtle vibrant lift
+    // 3. ACES Filmic Tone Mapping + subtle cinematic contrast
     col = acesFilm(col * 1.08);
-    // Gentle atmospheric vignette
-    float vig = 1.0 - dot((vUv - 0.5) * 1.15, (vUv - 0.5) * 1.15) * 0.22;
-    col *= clamp(vig, 0.82, 1.0);
+    float vig = 1.0 - dot((vUv - 0.5) * 1.12, (vUv - 0.5) * 1.12) * 0.18;
+    col *= clamp(vig, 0.84, 1.0);
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -108,9 +93,8 @@ export class PostFXPipeline {
   constructor(renderer) {
     this.renderer = renderer;
     this.enabled = true;
-    this.bloomStrength = 0.58;
-    this.volumetricStrength = 0.75;
-    this.motionBlurOn = true;
+    this.bloomStrength = 0.62;
+    this.volumetricStrength = 0.82;
 
     const isWebGL2 = renderer.capabilities.isWebGL2;
     const texType = isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
@@ -149,9 +133,7 @@ export class PostFXPipeline {
         uVolumetricStrength: { value: 0.75 },
         uSunScreen: { value: new THREE.Vector2(0.5, 0.7) },
         uSunVis: { value: 0.0 },
-        uSunColor: { value: new THREE.Color(0xffe0a3) },
-        uMotionVel: { value: new THREE.Vector2(0, 0) },
-        uMotionBlurOn: { value: 1.0 }
+        uSunColor: { value: new THREE.Color(0xffe0a3) }
       },
       depthTest: false, depthWrite: false
     });
@@ -174,7 +156,7 @@ export class PostFXPipeline {
     this.bloomRT2.setSize(bw, bh);
   }
 
-  render(scene, camera, { sunWorldPos, sunVisibility = 0, sunColor, motionVelX = 0, motionVelY = 0 }) {
+  render(scene, camera, { sunWorldPos, sunVisibility = 0, sunColor }) {
     if (!this.enabled) {
       this.renderer.setRenderTarget(null);
       this.renderer.render(scene, camera);
@@ -227,8 +209,6 @@ export class PostFXPipeline {
     this.compMat.uniforms.uVolumetricStrength.value = this.volumetricStrength;
     this.compMat.uniforms.uSunVis.value = vis;
     if (sunColor) this.compMat.uniforms.uSunColor.value.copy(sunColor);
-    this.compMat.uniforms.uMotionVel.value.set(motionVelX, motionVelY);
-    this.compMat.uniforms.uMotionBlurOn.value = this.motionBlurOn ? 1.0 : 0.0;
 
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.quadScene, this.quadCam);

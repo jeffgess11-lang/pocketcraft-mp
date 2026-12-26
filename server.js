@@ -11,7 +11,7 @@ const { WebSocketServer } = require('ws');
 // ---------------------------------------------------------------------------
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const CHUNK_SIZE = 16;
-const WORLD_H = 128;
+const WORLD_H = 160;
 const SEA_LEVEL = 62;
 const MAX_BLOCK_ID = 100; // 0 = air, 1..100 = placeable blocks
 const MAX_REACH = 7.4;    // Authoritative interaction reach (generous for latency)
@@ -60,46 +60,58 @@ function fbm2(seed, x, z, octaves = 4) {
   return val / norm;
 }
 
+function ridgedFbm2(seed, x, z, octaves = 4) {
+  let val = 0, amp = 0.5, freq = 1, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    const n = valueNoise2D(seed + i * 131, x * freq, z * freq);
+    const r = 1.0 - Math.abs(n * 2.0 - 1.0);
+    val += (r * r) * amp;
+    norm += amp;
+    amp *= 0.52;
+    freq *= 2.05;
+  }
+  return val / norm;
+}
+
 function estimateSurfaceY(seed, worldType, x, z) {
   if (worldType === 'flat') return 4;
-  const cont = fbm2(seed + 11, x * 0.0045, z * 0.0045, 3);
-  const hills = fbm2(seed + 73, x * 0.015, z * 0.015, 4);
-  const detail = fbm2(seed + 193, x * 0.045, z * 0.045, 2);
-  const river = Math.abs(fbm2(seed + 317, x * 0.006, z * 0.006, 3) - 0.5);
+  const cont = fbm2(seed + 11, x * 0.0055, z * 0.0055, 3);
+  const ridge = ridgedFbm2(seed + 47, x * 0.0095, z * 0.0095, 4);
+  const hills = fbm2(seed + 73, x * 0.016, z * 0.016, 4);
+  const detail = fbm2(seed + 193, x * 0.048, z * 0.048, 2);
+  const lakeField = fbm2(seed + 317, x * 0.011, z * 0.011, 3);
+  const river = Math.abs(fbm2(seed + 419, x * 0.0065, z * 0.0065, 3) - 0.5);
 
-  let h;
-  if (cont < 0.36) {
-    // Ocean basin
-    const t = cont / 0.36;
-    h = 40 + t * 21 + (hills - 0.5) * 6;
-  } else if (cont < 0.43) {
-    // Coast / beach transition
-    const t = (cont - 0.36) / 0.07;
-    h = 61 + t * 4 + (detail - 0.5) * 2;
-  } else if (cont > 0.70) {
-    // Mountains
-    const t = (cont - 0.70) / 0.30;
-    h = 67 + t * 34 + (hills - 0.4) * 18 + (detail - 0.5) * 5;
-  } else {
-    // Plains / forests / rolling hills
-    const t = (cont - 0.43) / 0.27;
-    h = 65 + t * 8 + (hills - 0.45) * 13 + (detail - 0.5) * 3;
+  // Massive soaring ridged mountains + dramatic valleys
+  let h = 65 + (hills - 0.45) * 20 + (detail - 0.5) * 4;
+
+  // Massive alpine mountain ranges (up to y ~ 142!)
+  const mtnMask = Math.max(0, (cont - 0.46) / 0.54);
+  const peakBoost = Math.pow(ridge, 1.55) * (26 + mtnMask * 72);
+  h += peakBoost;
+
+  // Deep crystal ocean basins & dramatic alpine lakes / fjords (down to y ~ 24!)
+  if (cont < 0.34) {
+    const ot = (0.34 - cont) / 0.34;
+    h -= ot * ot * 44;
+  }
+  if (lakeField < 0.35) {
+    const lt = (0.35 - lakeField) / 0.35;
+    h -= lt * lt * 40;
+  }
+  if (river < 0.055) {
+    const rt = 1 - river / 0.055;
+    h -= rt * rt * 18;
   }
 
-  // Carve river valleys
-  if (river < 0.045 && cont >= 0.38) {
-    const rt = 1 - river / 0.045;
-    h -= rt * rt * 11;
-  }
-
-  // Keep spawn area (0, 0) dry & welcoming
+  // Scenic spawn overlook at (0, 0) dry & elevated overlooking peaks and lakes
   const distSq = x * x + z * z;
   if (distSq < 196) {
     const t = Math.max(0, 1 - distSq / 196);
-    const target = Math.max(h, SEA_LEVEL + 4);
-    h = h * (1 - t * 0.75) + target * (t * 0.75);
+    const target = 69;
+    h = h * (1 - t * 0.78) + target * (t * 0.78);
   }
-  return Math.max(6, Math.min(WORLD_H - 12, Math.floor(h)));
+  return Math.max(8, Math.min(WORLD_H - 12, Math.floor(h)));
 }
 
 function getRoomSpawn(room) {
