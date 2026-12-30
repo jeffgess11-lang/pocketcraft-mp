@@ -255,8 +255,41 @@ export class SkyWeatherSystem {
     return new THREE.Mesh(geo, this.cloudMat);
   }
 
-  update(dt, px, py, pz, { underwater = false, biome = 'plains', renderDist = 4, onThunder = null }) {
+  update(dt, px, py, pz, { underwater = false, biome = 'plains', renderDist = 4, dimension = 'overworld', nightVision = false, onThunder = null }) {
     this.skyRoot.position.set(px, py, pz);
+
+    // Authentic Nether & End Dimension Atmospheres!
+    if (dimension === 'nether') {
+      this.skyDome.visible = false;
+      this.sunMesh.visible = false; this.moonMesh.visible = false; this.stars.visible = false;
+      this.clouds.visible = false; this.weatherPoints.visible = false;
+      const nCol = new THREE.Color(0x3a0c0c);
+      this.scene.background.copy(nCol);
+      this.scene.fog.color.copy(nCol); this.scene.fog.density = 0.024;
+      chunkUniforms.uFogColor.value.copy(nCol); chunkUniforms.uFogDensity.value = 0.024;
+      chunkUniforms.uSkyBrightness.value = nightVision ? 0.95 : 0.42;
+      chunkUniforms.uSunTint.value.setHex(0xff8c52);
+      this.hemiLight.intensity = 0.55; this.sunLight.intensity = 0.25;
+      this.sunVisibility = 0;
+      return;
+    }
+    if (dimension === 'end') {
+      this.skyDome.visible = false;
+      this.sunMesh.visible = false; this.moonMesh.visible = false; this.stars.visible = true;
+      this.starMat.opacity = 0.95;
+      this.clouds.visible = false; this.weatherPoints.visible = false;
+      const eCol = new THREE.Color(0x0b0618);
+      this.scene.background.copy(eCol);
+      this.scene.fog.color.copy(eCol); this.scene.fog.density = 0.012;
+      chunkUniforms.uFogColor.value.copy(eCol); chunkUniforms.uFogDensity.value = 0.012;
+      chunkUniforms.uSkyBrightness.value = nightVision ? 1.0 : 0.58;
+      chunkUniforms.uSunTint.value.setHex(0xd8b4fe);
+      this.hemiLight.intensity = 0.62; this.sunLight.intensity = 0.35;
+      this.sunVisibility = 0;
+      return;
+    }
+
+    this.sunMesh.visible = true; this.moonMesh.visible = true; this.stars.visible = true;
     this.skyDome.visible = !underwater;
 
     const angle = (this.worldTime / 24000) * Math.PI * 2;
@@ -325,7 +358,7 @@ export class SkyWeatherSystem {
       this.scene.fog.density = fogDens;
     }
 
-    chunkUniforms.uSkyBrightness.value = Math.min(1.18, skyBright);
+    chunkUniforms.uSkyBrightness.value = nightVision ? 1.15 : Math.min(1.18, skyBright);
     chunkUniforms.uSunTint.value.copy(_tmpTint);
     chunkUniforms.uSunDir.value.set(sunX, Math.max(0.12, sunY), -0.15).normalize();
     chunkUniforms.uSkyTopCol.value.copy(_tmpZenith);

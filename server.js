@@ -7,27 +7,29 @@ const express = require('express');
 const { WebSocketServer } = require('ws');
 
 // ---------------------------------------------------------------------------
-// Configuration & Infinite World Constants
+// Minecraft Bedrock Edition 1.8.0 Authoritative Multiplayer Server
+// Supports Overworld, Nether & End dimensions, Infinite Chunks & 1.8 Commands
 // ---------------------------------------------------------------------------
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const CHUNK_SIZE = 16;
 const WORLD_H = 160;
 const SEA_LEVEL = 62;
-const MAX_BLOCK_ID = 100; // 0 = air, 1..100 = placeable blocks
-const MAX_REACH = 7.4;    // Authoritative interaction reach (generous for latency)
+const MAX_BLOCK_ID = 250;
+const MAX_REACH = 7.6;
 const TICK_HZ = 15;
 const EMPTY_ROOM_TTL_MS = 5 * 60 * 1000;
 const MAX_ROOMS = 40;
 const HEARTBEAT_MS = 25000;
 const DAY_LENGTH_TICKS = 24000;
 
-const VALID_MODES = new Set(['survival', 'creative']);
+const VALID_MODES = new Set(['survival', 'creative', 'adventure']);
 const VALID_DIFFS = new Set(['peaceful', 'easy', 'normal', 'hard']);
 const VALID_TYPES = new Set(['infinite', 'flat', 'old']);
 const VALID_WEATHERS = new Set(['clear', 'rain', 'thunder']);
+const VALID_DIMS = new Set(['overworld', 'nether', 'end']);
 
 // ---------------------------------------------------------------------------
-// Deterministic Spawn Height Helper (matches public/js/world.js)
+// Deterministic Surface Spawn Estimator (matches public/js/world.js)
 // ---------------------------------------------------------------------------
 function hash2(seed, x, z) {
   let h = (Math.imul(x | 0, 374761393) + Math.imul(z | 0, 668265263) + Math.imul(seed | 0, 1442695041)) | 0;
@@ -36,16 +38,11 @@ function hash2(seed, x, z) {
 }
 
 function valueNoise2D(seed, x, z) {
-  const xi = Math.floor(x);
-  const zi = Math.floor(z);
-  const xf = x - xi;
-  const zf = z - zi;
-  const u = xf * xf * (3 - 2 * xf);
-  const v = zf * zf * (3 - 2 * zf);
-  const a = hash2(seed, xi, zi);
-  const b = hash2(seed, xi + 1, zi);
-  const c = hash2(seed, xi, zi + 1);
-  const d = hash2(seed, xi + 1, zi + 1);
+  const xi = Math.floor(x), zi = Math.floor(z);
+  const xf = x - xi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf), v = zf * zf * (3 - 2 * zf);
+  const a = hash2(seed, xi, zi), b = hash2(seed, xi + 1, zi);
+  const c = hash2(seed, xi, zi + 1), d = hash2(seed, xi + 1, zi + 1);
   return a + (b - a) * u + (c - a + (a - b - c + d) * u) * v;
 }
 
@@ -53,9 +50,7 @@ function fbm2(seed, x, z, octaves = 4) {
   let val = 0, amp = 0.5, freq = 1, norm = 0;
   for (let i = 0; i < octaves; i++) {
     val += valueNoise2D(seed + i * 97, x * freq, z * freq) * amp;
-    norm += amp;
-    amp *= 0.5;
-    freq *= 2.02;
+    norm += amp; amp *= 0.5; freq *= 2.02;
   }
   return val / norm;
 }
@@ -65,15 +60,14 @@ function ridgedFbm2(seed, x, z, octaves = 4) {
   for (let i = 0; i < octaves; i++) {
     const n = valueNoise2D(seed + i * 131, x * freq, z * freq);
     const r = 1.0 - Math.abs(n * 2.0 - 1.0);
-    val += (r * r) * amp;
-    norm += amp;
-    amp *= 0.52;
-    freq *= 2.05;
+    val += (r * r) * amp; norm += amp; amp *= 0.52; freq *= 2.05;
   }
   return val / norm;
 }
 
-function estimateSurfaceY(seed, worldType, x, z) {
+function estimateSurfaceY(seed, worldType, dim, x, z) {
+  if (dim === 'nether') return 64;
+  if (dim === 'end') return 64;
   if (worldType === 'flat') return 4;
   const cont = fbm2(seed + 11, x * 0.0055, z * 0.0055, 3);
   const ridge = ridgedFbm2(seed + 47, x * 0.0095, z * 0.0095, 4);
@@ -82,42 +76,27 @@ function estimateSurfaceY(seed, worldType, x, z) {
   const lakeField = fbm2(seed + 317, x * 0.011, z * 0.011, 3);
   const river = Math.abs(fbm2(seed + 419, x * 0.0065, z * 0.0065, 3) - 0.5);
 
-  // Massive soaring ridged mountains + dramatic valleys
   let h = 65 + (hills - 0.45) * 20 + (detail - 0.5) * 4;
-
-  // Massive alpine mountain ranges (up to y ~ 142!)
   const mtnMask = Math.max(0, (cont - 0.46) / 0.54);
-  const peakBoost = Math.pow(ridge, 1.55) * (26 + mtnMask * 72);
-  h += peakBoost;
+  h += Math.pow(ridge, 1.55) * (26 + mtnMask * 72);
+  if (cont < 0.34) { const ot = (0.34 - cont) / 0.34; h -= ot * ot * 44; }
+  if (lakeField < 0.35) { const lt = (0.35 - lakeField) / 0.35; h -= lt * lt * 40; }
+  if (river < 0.055) { const rt = 1 - river / 0.055; h -= rt * rt * 18; }
 
-  // Deep crystal ocean basins & dramatic alpine lakes / fjords (down to y ~ 24!)
-  if (cont < 0.34) {
-    const ot = (0.34 - cont) / 0.34;
-    h -= ot * ot * 44;
-  }
-  if (lakeField < 0.35) {
-    const lt = (0.35 - lakeField) / 0.35;
-    h -= lt * lt * 40;
-  }
-  if (river < 0.055) {
-    const rt = 1 - river / 0.055;
-    h -= rt * rt * 18;
-  }
-
-  // Scenic spawn overlook at (0, 0) dry & elevated overlooking peaks and lakes
   const distSq = x * x + z * z;
   if (distSq < 196) {
     const t = Math.max(0, 1 - distSq / 196);
-    const target = 69;
-    h = h * (1 - t * 0.78) + target * (t * 0.78);
+    h = h * (1 - t * 0.78) + 69 * (t * 0.78);
   }
   return Math.max(8, Math.min(WORLD_H - 12, Math.floor(h)));
 }
 
-function getRoomSpawn(room) {
-  const sx = 0;
-  const sz = 0;
-  const baseY = Math.max(estimateSurfaceY(room.seed, room.worldType, sx, sz), room.worldType === 'flat' ? 4 : SEA_LEVEL + 1);
+function getRoomSpawn(room, dim = 'overworld') {
+  const sx = room.worldSpawn?.x ?? 0;
+  const sz = room.worldSpawn?.z ?? 0;
+  if (dim === 'nether') return { x: 0.5, y: 66, z: 0.5 };
+  if (dim === 'end') return { x: 0.5, y: 72, z: 0.5 };
+  const baseY = Math.max(estimateSurfaceY(room.seed, room.worldType, dim, sx, sz), room.worldType === 'flat' ? 4 : SEA_LEVEL + 1);
   return { x: sx + 0.5, y: baseY + 2.2, z: sz + 0.5 };
 }
 
@@ -125,84 +104,49 @@ function getRoomSpawn(room) {
 // Sanitizers & Helpers
 // ---------------------------------------------------------------------------
 function sanitizeDisplayName(raw) {
-  const cleaned = String(raw || '')
-    .replace(/[^\w\- ]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 16);
+  const cleaned = String(raw || '').replace(/[^\w\- ]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 16);
   return cleaned.length >= 2 ? cleaned : 'Steve' + Math.floor(100 + Math.random() * 900);
 }
-
 function sanitizeRoomName(raw) {
-  const cleaned = String(raw || '')
-    .replace(/[^\w\- !#&'.]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 28);
-  return cleaned.length >= 2 ? cleaned : `My World ${Math.floor(10 + Math.random() * 90)}`;
+  const cleaned = String(raw || '').replace(/[^\w\- !#&'.]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 28);
+  return cleaned.length >= 2 ? cleaned : `Bedrock World ${Math.floor(10 + Math.random() * 90)}`;
 }
-
 function sanitizeColor(raw) {
-  if (typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw)) return raw.toLowerCase();
-  return '#3b82f6';
+  return (typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw)) ? raw.toLowerCase() : '#3b82f6';
 }
-
 function sanitizeChat(raw) {
-  return String(raw || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 180);
+  return String(raw || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 220);
 }
-
 function parseSeed(raw) {
-  if (raw === undefined || raw === null || String(raw).trim() === '') {
-    return Math.floor(10000 + Math.random() * 9000000);
-  }
+  if (raw === undefined || raw === null || String(raw).trim() === '') return Math.floor(10000 + Math.random() * 9000000);
   const n = Number(raw);
   if (Number.isInteger(n) && Math.abs(n) < 2147483647) return n;
-  // Hash string seed identically to Minecraft Java/Bedrock string seeds
-  const str = String(raw);
   let h = 0;
-  for (let i = 0; i < str.length; i++) {
-    h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
-  }
+  for (const ch of String(raw)) h = (Math.imul(31, h) + ch.charCodeAt(0)) | 0;
   return h || 133701;
 }
+function clamp(v, min, max) { return v < min ? min : (v > max ? max : v); }
+function round2(v) { return Math.round(v * 100) / 100; }
+function safeSend(ws, payload) { if (ws.readyState === 1) ws.send(JSON.stringify(payload)); }
 
-function clamp(v, min, max) {
-  return v < min ? min : (v > max ? max : v);
-}
-
-function round2(v) {
-  return Math.round(v * 100) / 100;
-}
-
-function safeSend(ws, payload) {
-  if (ws.readyState === 1) ws.send(JSON.stringify(payload));
-}
-
-function chunkCoordsOf(x, z) {
+function chunkKeyOf(dim, x, z) {
   const cx = Math.floor(x / CHUNK_SIZE);
   const cz = Math.floor(z / CHUNK_SIZE);
   const lx = ((x % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
   const lz = ((z % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
-  return { cx, cz, lx, lz, key: `${cx},${cz}` };
+  return { cx, cz, lx, lz, key: `${dim}:${cx},${cz}` };
 }
 
 // ---------------------------------------------------------------------------
-// Room State Management (Infinite Chunk-Indexed Deltas)
+// Room Management (Dimension-Aware Infinite Chunk Deltas)
 // ---------------------------------------------------------------------------
 const rooms = new Map();
 const lobbyClients = new Set();
 
 function createRoom({
-  id,
-  name,
-  maxPlayers = 12,
-  seed,
-  gameMode = 'survival',
-  difficulty = 'normal',
-  worldType = 'infinite',
-  cheats = true,
-  bonusChest = false,
-  isDefault = false
+  id, name, maxPlayers = 12, seed,
+  gameMode = 'survival', difficulty = 'normal', worldType = 'infinite',
+  cheats = true, bonusChest = false, isDefault = false
 }) {
   const roomId = id || crypto.randomBytes(4).toString('hex');
   const room = {
@@ -216,11 +160,13 @@ function createRoom({
     cheats: Boolean(cheats),
     bonusChest: Boolean(bonusChest),
     isDefault: Boolean(isDefault),
-    worldTime: 1800, // Bright crisp morning!
+    worldSpawn: { x: 0, z: 0 },
+    gamerules: { keepInventory: false, doDaylightCycle: true, mobGriefing: true },
+    worldTime: 1800,
     weather: 'clear',
     weatherTicks: 6000 + Math.floor(Math.random() * 8000),
-    players: new Map(),     // clientId -> playerState
-    chunkDeltas: new Map(), // "cx,cz" -> Map<"lx,y,lz", blockId>
+    players: new Map(),
+    chunkDeltas: new Map(), // "dim:cx,cz" -> Map<"lx,y,lz", blockId>
     cleanupTimer: null,
     createdAt: Date.now()
   };
@@ -228,31 +174,8 @@ function createRoom({
   return room;
 }
 
-// Persistent default public HUB (Infinite Creative) + Survival Realm
-createRoom({
-  id: 'hub',
-  name: 'HUB',
-  maxPlayers: 12,
-  seed: 133701,
-  gameMode: 'creative',
-  difficulty: 'normal',
-  worldType: 'infinite',
-  cheats: true,
-  isDefault: true
-});
-
-createRoom({
-  id: 'survival-hub',
-  name: 'Survival Realm',
-  maxPlayers: 12,
-  seed: 424242,
-  gameMode: 'survival',
-  difficulty: 'normal',
-  worldType: 'infinite',
-  cheats: false,
-  bonusChest: true,
-  isDefault: true
-});
+createRoom({ id: 'hub', name: 'HUB', maxPlayers: 12, seed: 133701, gameMode: 'creative', difficulty: 'normal', worldType: 'infinite', cheats: true, isDefault: true });
+createRoom({ id: 'survival-hub', name: 'Survival Realm', maxPlayers: 12, seed: 424242, gameMode: 'survival', difficulty: 'normal', worldType: 'infinite', cheats: true, bonusChest: true, isDefault: true });
 
 function serializeRoomList() {
   const list = [];
@@ -260,93 +183,63 @@ function serializeRoomList() {
     const names = [];
     for (const p of room.players.values()) names.push(p.name);
     list.push({
-      id: room.id,
-      name: room.name,
-      playerCount: room.players.size,
-      maxPlayers: room.maxPlayers,
-      players: names,
-      isDefault: room.isDefault,
-      gameMode: room.gameMode,
-      difficulty: room.difficulty,
-      worldType: room.worldType,
-      seed: room.seed
+      id: room.id, name: room.name, playerCount: room.players.size, maxPlayers: room.maxPlayers,
+      players: names, isDefault: room.isDefault, gameMode: room.gameMode,
+      difficulty: room.difficulty, worldType: room.worldType, seed: room.seed
     });
   }
-  list.sort((a, b) => {
-    if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
-    if (b.playerCount !== a.playerCount) return b.playerCount - a.playerCount;
-    return a.name.localeCompare(b.name);
-  });
+  list.sort((a, b) => (a.isDefault !== b.isDefault ? (a.isDefault ? -1 : 1) : b.playerCount - a.playerCount || a.name.localeCompare(b.name)));
   return list;
 }
 
 function broadcastRoomList() {
   if (lobbyClients.size === 0) return;
   const payload = JSON.stringify({ type: 'room_list', rooms: serializeRoomList() });
-  for (const ws of lobbyClients) {
-    if (ws.readyState === 1) ws.send(payload);
-  }
+  for (const ws of lobbyClients) if (ws.readyState === 1) ws.send(payload);
 }
 
-function broadcastToRoom(room, obj, excludeId = null) {
+function broadcastToRoom(room, obj, excludeId = null, dimFilter = null) {
   const raw = JSON.stringify(obj);
-  for (const player of room.players.values()) {
-    if (excludeId && player.id === excludeId) continue;
-    if (player.ws.readyState === 1) player.ws.send(raw);
+  for (const p of room.players.values()) {
+    if (excludeId && p.id === excludeId) continue;
+    if (dimFilter && p.dim !== dimFilter) continue;
+    if (p.ws.readyState === 1) p.ws.send(raw);
   }
 }
 
 function scheduleRoomCleanup(room) {
   if (room.isDefault) return;
-  if (room.cleanupTimer) {
-    clearTimeout(room.cleanupTimer);
-    room.cleanupTimer = null;
-  }
+  if (room.cleanupTimer) { clearTimeout(room.cleanupTimer); room.cleanupTimer = null; }
   if (room.players.size === 0) {
     room.cleanupTimer = setTimeout(() => {
-      if (room.players.size === 0 && !room.isDefault) {
-        rooms.delete(room.id);
-        broadcastRoomList();
-      }
+      if (room.players.size === 0 && !room.isDefault) { rooms.delete(room.id); broadcastRoomList(); }
     }, EMPTY_ROOM_TTL_MS);
   }
 }
 
-function cancelRoomCleanup(room) {
-  if (room.cleanupTimer) {
-    clearTimeout(room.cleanupTimer);
-    room.cleanupTimer = null;
-  }
-}
-
-function setRoomBlock(room, x, y, z, blockId) {
-  const { key, lx, lz } = chunkCoordsOf(x, z);
+function setRoomBlock(room, dim, x, y, z, blockId) {
+  const { key, lx, lz } = chunkKeyOf(dim, x, z);
   let map = room.chunkDeltas.get(key);
-  if (!map) {
-    map = new Map();
-    room.chunkDeltas.set(key, map);
-  }
+  if (!map) { map = new Map(); room.chunkDeltas.set(key, map); }
   map.set(`${lx},${y},${lz}`, blockId);
 }
 
-function getChunkDeltasPayload(room, chunkList) {
+function getChunkDeltasPayload(room, dim, chunkList) {
   const result = {};
   if (!Array.isArray(chunkList)) return result;
   const limit = Math.min(chunkList.length, 64);
   for (let i = 0; i < limit; i++) {
     const pair = chunkList[i];
     if (!Array.isArray(pair) || pair.length < 2) continue;
-    const cx = pair[0] | 0;
-    const cz = pair[1] | 0;
-    const key = `${cx},${cz}`;
-    const map = room.chunkDeltas.get(key);
+    const cx = pair[0] | 0, cz = pair[1] | 0;
+    const map = room.chunkDeltas.get(`${dim}:${cx},${cz}`);
     if (!map || map.size === 0) continue;
     const arr = [];
     for (const [k, bid] of map.entries()) {
       const p = k.split(',');
       arr.push([parseInt(p[0], 10), parseInt(p[1], 10), parseInt(p[2], 10), bid]);
     }
-    result[key] = arr;
+    result[`${cx},${cz}`] = arr;
   }
   return result;
 }
@@ -355,7 +248,6 @@ function leaveCurrentRoom(client, { silent = false } = {}) {
   if (!client.roomId) return;
   const room = rooms.get(client.roomId);
   client.roomId = null;
-
   if (room && room.players.has(client.id)) {
     const leaving = room.players.get(client.id);
     room.players.delete(client.id);
@@ -364,7 +256,6 @@ function leaveCurrentRoom(client, { silent = false } = {}) {
     scheduleRoomCleanup(room);
     broadcastRoomList();
   }
-
   if (!silent && client.ws.readyState === 1) {
     lobbyClients.add(client.ws);
     safeSend(client.ws, { type: 'left_room' });
@@ -374,61 +265,33 @@ function leaveCurrentRoom(client, { silent = false } = {}) {
 
 function joinRoom(client, roomId) {
   const room = rooms.get(roomId);
-  if (!room) {
-    safeSend(client.ws, { type: 'error', message: 'World no longer exists.' });
-    safeSend(client.ws, { type: 'room_list', rooms: serializeRoomList() });
-    return;
-  }
+  if (!room) { safeSend(client.ws, { type: 'error', message: 'World no longer exists.' }); safeSend(client.ws, { type: 'room_list', rooms: serializeRoomList() }); return; }
   if (client.roomId === room.id) return;
-  if (room.players.size >= room.maxPlayers) {
-    safeSend(client.ws, { type: 'error', message: `World "${room.name}" is full (${room.maxPlayers}/${room.maxPlayers}).` });
-    return;
-  }
-
+  if (room.players.size >= room.maxPlayers) { safeSend(client.ws, { type: 'error', message: `World "${room.name}" is full.` }); return; }
   if (client.roomId) leaveCurrentRoom(client, { silent: true });
 
   lobbyClients.delete(client.ws);
-  cancelRoomCleanup(room);
+  if (room.cleanupTimer) { clearTimeout(room.cleanupTimer); room.cleanupTimer = null; }
 
-  const spawn = getRoomSpawn(room);
+  const spawn = getRoomSpawn(room, 'overworld');
   const player = {
-    id: client.id,
-    ws: client.ws,
-    name: client.name,
-    color: client.color,
-    x: spawn.x,
-    y: spawn.y,
-    z: spawn.z,
-    yaw: 0,
-    pitch: 0,
-    held: 1,
-    swing: 0,
-    sneak: 0,
-    health: 20
+    id: client.id, ws: client.ws, name: client.name, color: client.color,
+    dim: 'overworld', x: spawn.x, y: spawn.y, z: spawn.z,
+    yaw: 0, pitch: 0, held: 1, swing: 0, sneak: 0, health: 20,
+    spawnpoint: null
   };
   room.players.set(client.id, player);
   client.roomId = room.id;
 
-  // Send initial nearby chunk deltas (radius 4 around spawn chunk 0,0)
-  const initialChunks = [];
-  for (let cz = -4; cz <= 4; cz++) {
-    for (let cx = -4; cx <= 4; cx++) initialChunks.push([cx, cz]);
-  }
-  const chunkDeltas = getChunkDeltasPayload(room, initialChunks);
-
-  // Also include flat deltas array for backwards compatibility
-  const deltas = [];
-  for (const [ckey, list] of Object.entries(chunkDeltas)) {
-    const [cx, cz] = ckey.split(',').map(Number);
-    for (const d of list) {
-      deltas.push([cx * CHUNK_SIZE + d[0], d[1], cz * CHUNK_SIZE + d[2], d[3]]);
-    }
-  }
+  const initChunks = [];
+  for (let cz = -4; cz <= 4; cz++) for (let cx = -4; cx <= 4; cx++) initChunks.push([cx, cz]);
+  const chunkDeltas = getChunkDeltasPayload(room, 'overworld', initChunks);
 
   const playersSnapshot = [];
   for (const p of room.players.values()) {
+    if (p.dim !== 'overworld') continue;
     playersSnapshot.push({
-      id: p.id, name: p.name, color: p.color,
+      id: p.id, name: p.name, color: p.color, dim: p.dim,
       x: round2(p.x), y: round2(p.y), z: round2(p.z),
       yaw: round2(p.yaw), pitch: round2(p.pitch),
       held: p.held, swing: 0, sneak: p.sneak, health: p.health
@@ -439,23 +302,14 @@ function joinRoom(client, roomId) {
     type: 'room_joined',
     selfId: client.id,
     room: {
-      id: room.id,
-      name: room.name,
-      seed: room.seed,
-      maxPlayers: room.maxPlayers,
-      isDefault: room.isDefault,
-      gameMode: room.gameMode,
-      difficulty: room.difficulty,
-      worldType: room.worldType,
-      cheats: room.cheats,
-      bonusChest: room.bonusChest,
-      worldTime: Math.floor(room.worldTime),
-      weather: room.weather
+      id: room.id, name: room.name, seed: room.seed, maxPlayers: room.maxPlayers,
+      isDefault: room.isDefault, gameMode: room.gameMode, difficulty: room.difficulty,
+      worldType: room.worldType, cheats: room.cheats, bonusChest: room.bonusChest,
+      worldTime: Math.floor(room.worldTime), weather: room.weather, gamerules: room.gamerules
     },
     spawn,
     players: playersSnapshot,
-    chunkDeltas,
-    deltas
+    chunkDeltas
   });
 
   broadcastToRoom(room, { type: 'chat', system: true, text: `${player.name} joined the game` });
@@ -463,62 +317,40 @@ function joinRoom(client, roomId) {
 }
 
 // ---------------------------------------------------------------------------
-// Authoritative Block Validation & Commands
+// Authoritative Block Validation & Bedrock 1.8.0 Command Suite
 // ---------------------------------------------------------------------------
 function handleBlockSet(client, msg) {
   if (!client.roomId) return;
   const room = rooms.get(client.roomId);
-  if (!room) return;
-  const player = room.players.get(client.id);
+  const player = room && room.players.get(client.id);
   if (!player) return;
 
   const { x, y, z, blockId } = msg;
+  const dim = VALID_DIMS.has(msg.dim) ? msg.dim : player.dim;
   if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || !Number.isInteger(blockId)) return;
-
   if (y < 0 || y >= WORLD_H || Math.abs(x) > 1000000 || Math.abs(z) > 1000000) {
-    safeSend(client.ws, { type: 'block_reject', x, y, z, reason: 'Out of world bounds' });
-    return;
+    safeSend(client.ws, { type: 'block_reject', x, y, z, reason: 'Out of world bounds' }); return;
   }
-
-  if (room.worldType === 'old' && (x < -128 || x >= 128 || z < -128 || z >= 128)) {
-    safeSend(client.ws, { type: 'block_reject', x, y, z, reason: 'Old world border reached' });
-    return;
-  }
-
   if (y === 0 && blockId === 0) {
-    safeSend(client.ws, { type: 'block_reject', x, y, z, reason: 'Bedrock is unbreakable' });
-    return;
+    safeSend(client.ws, { type: 'block_reject', x, y, z, reason: 'Bedrock is unbreakable' }); return;
   }
-
   if (blockId < 0 || blockId > MAX_BLOCK_ID) {
-    safeSend(client.ws, { type: 'block_reject', x, y, z, reason: 'Invalid block ID' });
-    return;
+    safeSend(client.ws, { type: 'block_reject', x, y, z, reason: 'Invalid block ID' }); return;
+  }
+  const dx = (x + 0.5) - player.x, dy = (y + 0.5) - (player.y + 1.55), dz = (z + 0.5) - player.z;
+  if (!msg.force && dx * dx + dy * dy + dz * dz > MAX_REACH * MAX_REACH) {
+    safeSend(client.ws, { type: 'block_reject', x, y, z, reason: 'Too far away' }); return;
   }
 
-  // Authoritative reach distance check
-  const dx = (x + 0.5) - player.x;
-  const dy = (y + 0.5) - (player.y + 1.55);
-  const dz = (z + 0.5) - player.z;
-  if (dx * dx + dy * dy + dz * dz > MAX_REACH * MAX_REACH) {
-    safeSend(client.ws, { type: 'block_reject', x, y, z, reason: 'Too far away' });
-    return;
-  }
-
-  setRoomBlock(room, x, y, z, blockId);
+  setRoomBlock(room, dim, x, y, z, blockId);
   player.swing = Date.now();
-
-  broadcastToRoom(room, {
-    type: 'block_update',
-    x, y, z, blockId,
-    by: player.id
-  });
+  broadcastToRoom(room, { type: 'block_update', dim, x, y, z, blockId, by: player.id }, null, dim);
 }
 
 function handleChat(client, msg) {
   if (!client.roomId) return;
   const room = rooms.get(client.roomId);
-  if (!room) return;
-  const player = room.players.get(client.id);
+  const player = room && room.players.get(client.id);
   if (!player) return;
 
   const text = sanitizeChat(msg.text);
@@ -529,63 +361,63 @@ function handleChat(client, msg) {
     const cmd = (parts[0] || '').toLowerCase();
 
     if (cmd === 'spawn') {
-      const sp = getRoomSpawn(room);
+      const sp = player.spawnpoint || getRoomSpawn(room, player.dim);
       player.x = sp.x; player.y = sp.y; player.z = sp.z;
-      safeSend(client.ws, { type: 'teleport', x: sp.x, y: sp.y, z: sp.z });
-      safeSend(client.ws, { type: 'chat', system: true, text: 'Teleported to world spawn.' });
+      safeSend(client.ws, { type: 'teleport', x: sp.x, y: sp.y, z: sp.z, dim: player.dim });
+      safeSend(client.ws, { type: 'chat', system: true, text: 'Teleported to spawn.' });
       return;
     }
 
-    if (cmd === 'tp') {
+    if (cmd === 'spawnpoint') {
+      player.spawnpoint = { x: round2(player.x), y: round2(player.y), z: round2(player.z) };
+      safeSend(client.ws, { type: 'chat', system: true, text: `Set ${player.name}'s spawn point to (${Math.floor(player.x)}, ${Math.floor(player.y)}, ${Math.floor(player.z)})` });
+      return;
+    }
+
+    if (cmd === 'setworldspawn') {
+      room.worldSpawn = { x: Math.floor(player.x), z: Math.floor(player.z) };
+      broadcastToRoom(room, { type: 'chat', system: true, text: `Set world spawn to ${room.worldSpawn.x}, ${Math.floor(player.y)}, ${room.worldSpawn.z}` });
+      return;
+    }
+
+    if (cmd === 'tp' || cmd === 'teleport') {
       if (parts.length === 4 && parts.slice(1).every((v) => Number.isFinite(Number(v)))) {
-        const tx = clamp(Number(parts[1]), -999999, 999999);
-        const ty = clamp(Number(parts[2]), 1, WORLD_H + 10);
-        const tz = clamp(Number(parts[3]), -999999, 999999);
-        player.x = tx; player.y = ty; player.z = tz;
-        safeSend(client.ws, { type: 'teleport', x: tx, y: ty, z: tz });
-        safeSend(client.ws, { type: 'chat', system: true, text: `Teleported to ${tx}, ${ty}, ${tz}.` });
+        player.x = clamp(Number(parts[1]), -999999, 999999);
+        player.y = clamp(Number(parts[2]), 1, WORLD_H + 20);
+        player.z = clamp(Number(parts[3]), -999999, 999999);
+        safeSend(client.ws, { type: 'teleport', x: player.x, y: player.y, z: player.z, dim: player.dim });
+        safeSend(client.ws, { type: 'chat', system: true, text: `Teleported to ${player.x}, ${player.y}, ${player.z}.` });
         return;
       }
-      const targetQuery = parts.slice(1).join(' ').trim().toLowerCase();
-      if (!targetQuery) {
-        safeSend(client.ws, { type: 'chat', system: true, text: 'Usage: /tp <name> or /tp <x> <y> <z>' });
-        return;
-      }
+      const q = parts.slice(1).join(' ').trim().toLowerCase();
       let target = null;
-      for (const p of room.players.values()) {
-        if (p.id !== player.id && p.name.toLowerCase() === targetQuery) { target = p; break; }
-      }
-      if (!target) {
-        for (const p of room.players.values()) {
-          if (p.id !== player.id && p.name.toLowerCase().startsWith(targetQuery)) { target = p; break; }
-        }
-      }
-      if (!target) {
-        safeSend(client.ws, { type: 'chat', system: true, text: `Player "${parts.slice(1).join(' ')}" not found.` });
-        return;
-      }
-      player.x = target.x; player.y = target.y + 0.2; player.z = target.z;
-      safeSend(client.ws, { type: 'teleport', x: player.x, y: player.y, z: player.z });
+      for (const p of room.players.values()) if (p.id !== player.id && p.name.toLowerCase() === q) { target = p; break; }
+      if (!target) for (const p of room.players.values()) if (p.id !== player.id && p.name.toLowerCase().startsWith(q)) { target = p; break; }
+      if (!target) { safeSend(client.ws, { type: 'chat', system: true, text: `Player "${q}" not found.` }); return; }
+      player.dim = target.dim; player.x = target.x; player.y = target.y + 0.2; player.z = target.z;
+      safeSend(client.ws, { type: 'teleport', x: player.x, y: player.y, z: player.z, dim: player.dim });
       safeSend(client.ws, { type: 'chat', system: true, text: `Teleported to ${target.name}.` });
       return;
     }
 
+    if (cmd === 'dimension' || cmd === 'dim') {
+      const targetDim = (parts[1] || '').toLowerCase();
+      if (!VALID_DIMS.has(targetDim)) { safeSend(client.ws, { type: 'chat', system: true, text: 'Usage: /dimension overworld|nether|end' }); return; }
+      player.dim = targetDim;
+      const sp = getRoomSpawn(room, targetDim);
+      player.x = sp.x; player.y = sp.y; player.z = sp.z;
+      safeSend(client.ws, { type: 'teleport', x: sp.x, y: sp.y, z: sp.z, dim: targetDim });
+      safeSend(client.ws, { type: 'chat', system: true, text: `Travelled to ${targetDim}.` });
+      return;
+    }
+
     if (cmd === 'time') {
-      if (!room.cheats) {
-        safeSend(client.ws, { type: 'chat', system: true, text: 'Cheats are disabled in this world.' });
-        return;
-      }
-      const sub = (parts[1] || '').toLowerCase();
-      const val = (parts[2] || sub).toLowerCase();
+      if (!room.cheats) { safeSend(client.ws, { type: 'chat', system: true, text: 'Cheats are disabled.' }); return; }
+      const val = (parts[2] || parts[1] || '').toLowerCase();
       const presets = { day: 1000, noon: 6000, sunset: 12000, night: 14000, midnight: 18000, sunrise: 23000 };
       let nextTime = presets[val];
-      if (nextTime === undefined && Number.isFinite(Number(val))) {
-        nextTime = ((Number(val) % DAY_LENGTH_TICKS) + DAY_LENGTH_TICKS) % DAY_LENGTH_TICKS;
-      }
-      if (nextTime === undefined) {
-        safeSend(client.ws, { type: 'chat', system: true, text: 'Usage: /time set day|noon|sunset|night|midnight|<ticks>' });
-        return;
-      }
+      if (nextTime === undefined && Number.isFinite(Number(val))) nextTime = ((Number(val) % DAY_LENGTH_TICKS) + DAY_LENGTH_TICKS) % DAY_LENGTH_TICKS;
+      if (nextTime === undefined) { safeSend(client.ws, { type: 'chat', system: true, text: 'Usage: /time set day|noon|sunset|night|midnight|<ticks>' }); return; }
       room.worldTime = nextTime;
       broadcastToRoom(room, { type: 'env_sync', worldTime: Math.floor(room.worldTime), weather: room.weather });
       broadcastToRoom(room, { type: 'chat', system: true, text: `Set the time to ${Math.floor(room.worldTime)}` });
@@ -593,49 +425,80 @@ function handleChat(client, msg) {
     }
 
     if (cmd === 'weather') {
-      if (!room.cheats) {
-        safeSend(client.ws, { type: 'chat', system: true, text: 'Cheats are disabled in this world.' });
-        return;
-      }
+      if (!room.cheats) { safeSend(client.ws, { type: 'chat', system: true, text: 'Cheats are disabled.' }); return; }
       const w = (parts[1] || '').toLowerCase();
-      if (!VALID_WEATHERS.has(w)) {
-        safeSend(client.ws, { type: 'chat', system: true, text: 'Usage: /weather clear|rain|thunder' });
-        return;
-      }
-      room.weather = w;
-      room.weatherTicks = 6000;
+      if (!VALID_WEATHERS.has(w)) { safeSend(client.ws, { type: 'chat', system: true, text: 'Usage: /weather clear|rain|thunder' }); return; }
+      room.weather = w; room.weatherTicks = 6000;
       broadcastToRoom(room, { type: 'env_sync', worldTime: Math.floor(room.worldTime), weather: room.weather });
       broadcastToRoom(room, { type: 'chat', system: true, text: `Changing to ${w} weather` });
       return;
     }
 
     if (cmd === 'gamemode' || cmd === 'gm') {
-      if (!room.cheats) {
-        safeSend(client.ws, { type: 'chat', system: true, text: 'Cheats are disabled in this world.' });
-        return;
-      }
+      if (!room.cheats) { safeSend(client.ws, { type: 'chat', system: true, text: 'Cheats are disabled.' }); return; }
       const m = (parts[1] || '').toLowerCase();
-      const mode = (m === 'c' || m === '1' || m === 'creative') ? 'creative' : (m === 's' || m === '0' || m === 'survival') ? 'survival' : null;
-      if (!mode) {
-        safeSend(client.ws, { type: 'chat', system: true, text: 'Usage: /gamemode creative|survival' });
-        return;
-      }
+      const mode = (m === 'c' || m === '1' || m === 'creative') ? 'creative'
+        : (m === 's' || m === '0' || m === 'survival') ? 'survival'
+        : (m === 'a' || m === '2' || m === 'adventure') ? 'adventure' : null;
+      if (!mode) { safeSend(client.ws, { type: 'chat', system: true, text: 'Usage: /gamemode survival|creative|adventure' }); return; }
       safeSend(client.ws, { type: 'gamemode', gameMode: mode });
       safeSend(client.ws, { type: 'chat', system: true, text: `Your game mode has been updated to ${mode}` });
       return;
     }
 
+    if (cmd === 'difficulty') {
+      const d = (parts[1] || '').toLowerCase();
+      const map = { p: 'peaceful', '0': 'peaceful', peaceful: 'peaceful', e: 'easy', '1': 'easy', easy: 'easy', n: 'normal', '2': 'normal', normal: 'normal', h: 'hard', '3': 'hard', hard: 'hard' };
+      if (!map[d]) { safeSend(client.ws, { type: 'chat', system: true, text: 'Usage: /difficulty peaceful|easy|normal|hard' }); return; }
+      room.difficulty = map[d];
+      broadcastToRoom(room, { type: 'difficulty', difficulty: room.difficulty });
+      broadcastToRoom(room, { type: 'chat', system: true, text: `Difficulty set to ${room.difficulty}` });
+      return;
+    }
+
+    if (cmd === 'gamerule') {
+      const rule = parts[1];
+      const val = (parts[2] || '').toLowerCase();
+      if (rule in room.gamerules && (val === 'true' || val === 'false')) {
+        room.gamerules[rule] = (val === 'true');
+        broadcastToRoom(room, { type: 'gamerules', gamerules: room.gamerules });
+        broadcastToRoom(room, { type: 'chat', system: true, text: `Game rule ${rule} has been updated to ${val}` });
+        return;
+      }
+      safeSend(client.ws, { type: 'chat', system: true, text: 'Rules: keepInventory, doDaylightCycle, mobGriefing (true/false)' });
+      return;
+    }
+
+    if (cmd === 'setblock' || cmd === 'fill') {
+      if (!room.cheats) { safeSend(client.ws, { type: 'chat', system: true, text: 'Cheats are disabled.' }); return; }
+      safeSend(client.ws, { type: 'client_cmd', text });
+      return;
+    }
+
+    if (['give', 'summon', 'effect', 'enchant', 'kill', 'clear', 'locate', 'title'].includes(cmd)) {
+      if (!room.cheats && cmd !== 'kill' && cmd !== 'locate') {
+        safeSend(client.ws, { type: 'chat', system: true, text: 'Cheats are disabled.' }); return;
+      }
+      safeSend(client.ws, { type: 'client_cmd', text });
+      return;
+    }
+
+    if (cmd === 'say') {
+      const sayText = parts.slice(1).join(' ');
+      if (sayText) broadcastToRoom(room, { type: 'chat', system: true, text: `[${player.name}] ${sayText}` });
+      return;
+    }
+
     if (cmd === 'players' || cmd === 'list') {
-      const names = Array.from(room.players.values()).map((p) => p.name);
+      const names = Array.from(room.players.values()).map((p) => `${p.name} (${p.dim})`);
       safeSend(client.ws, { type: 'chat', system: true, text: `Players (${names.length}/${room.maxPlayers}): ${names.join(', ')}` });
       return;
     }
 
     if (cmd === 'help') {
       safeSend(client.ws, {
-        type: 'chat',
-        system: true,
-        text: 'Commands: /tp <name|x y z>, /spawn, /time set <day|night>, /weather <clear|rain|thunder>, /gamemode <c|s>, /players'
+        type: 'chat', system: true,
+        text: 'Bedrock 1.8 Commands: /give, /summon, /effect, /enchant, /fill, /setblock, /tp, /spawn, /spawnpoint, /time, /weather, /gamemode, /difficulty, /dimension <overworld|nether|end>, /locate, /kill, /clear, /gamerule'
       });
       return;
     }
@@ -648,51 +511,32 @@ function handleChat(client, msg) {
 }
 
 // ---------------------------------------------------------------------------
-// Express HTTP Server & REST API
+// Express HTTP Server & WebSocket Hub
 // ---------------------------------------------------------------------------
 const app = express();
 app.disable('x-powered-by');
 app.use(express.static(path.join(__dirname, 'public')));
 
-app.get('/api/rooms', (_req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  res.json(serializeRoomList());
-});
-
+app.get('/api/rooms', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json(serializeRoomList()); });
 app.get('/health', (_req, res) => {
-  let totalPlayers = 0;
-  for (const r of rooms.values()) totalPlayers += r.players.size;
-  res.json({ ok: true, rooms: rooms.size, players: totalPlayers });
+  let totalPlayers = 0; for (const r of rooms.values()) totalPlayers += r.players.size;
+  res.json({ ok: true, version: 'bedrock-1.8.0', rooms: rooms.size, players: totalPlayers });
 });
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, maxPayload: 32 * 1024 });
 
-// ---------------------------------------------------------------------------
-// WebSocket Connections
-// ---------------------------------------------------------------------------
 let nextClientNum = 1;
-
 wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
-
-  const client = {
-    id: `p${nextClientNum++}`,
-    ws,
-    name: `Steve${Math.floor(100 + Math.random() * 900)}`,
-    color: '#3b82f6',
-    roomId: null
-  };
-
+  const client = { id: `p${nextClientNum++}`, ws, name: `Steve${Math.floor(100 + Math.random() * 900)}`, color: '#3b82f6', roomId: null };
   lobbyClients.add(ws);
   safeSend(ws, { type: 'room_list', rooms: serializeRoomList() });
 
   ws.on('message', (rawData) => {
-    let msg;
-    try { msg = JSON.parse(rawData.toString()); } catch { return; }
+    let msg; try { msg = JSON.parse(rawData.toString()); } catch { return; }
     if (!msg || typeof msg.type !== 'string') return;
-
     switch (msg.type) {
       case 'hello': {
         client.name = sanitizeDisplayName(msg.name);
@@ -700,73 +544,61 @@ wss.on('connection', (ws) => {
         if (client.roomId) {
           const room = rooms.get(client.roomId);
           const p = room && room.players.get(client.id);
-          if (p) {
-            p.name = client.name;
-            p.color = client.color;
-            broadcastRoomList();
-          }
+          if (p) { p.name = client.name; p.color = client.color; broadcastRoomList(); }
         }
         safeSend(ws, { type: 'hello_ack', id: client.id, name: client.name, color: client.color });
         safeSend(ws, { type: 'room_list', rooms: serializeRoomList() });
         break;
       }
-
-      case 'list_rooms':
-        safeSend(ws, { type: 'room_list', rooms: serializeRoomList() });
-        break;
-
+      case 'list_rooms': safeSend(ws, { type: 'room_list', rooms: serializeRoomList() }); break;
       case 'create_room': {
         if (msg.playerName) client.name = sanitizeDisplayName(msg.playerName);
         if (msg.playerColor) client.color = sanitizeColor(msg.playerColor);
-        if (rooms.size >= MAX_ROOMS) {
-          safeSend(ws, { type: 'error', message: 'Server room limit reached.' });
-          return;
-        }
+        if (rooms.size >= MAX_ROOMS) { safeSend(ws, { type: 'error', message: 'Server room limit reached.' }); return; }
         const room = createRoom({
-          name: msg.name,
-          maxPlayers: msg.maxPlayers,
-          seed: msg.seed,
-          gameMode: msg.gameMode,
-          difficulty: msg.difficulty,
-          worldType: msg.worldType,
-          cheats: msg.cheats !== undefined ? msg.cheats : true,
-          bonusChest: Boolean(msg.bonusChest),
-          isDefault: false
+          name: msg.name, maxPlayers: msg.maxPlayers, seed: msg.seed,
+          gameMode: msg.gameMode, difficulty: msg.difficulty, worldType: msg.worldType,
+          cheats: msg.cheats !== undefined ? msg.cheats : true, bonusChest: Boolean(msg.bonusChest)
         });
         broadcastRoomList();
         joinRoom(client, room.id);
         break;
       }
-
       case 'join_room': {
         if (msg.playerName) client.name = sanitizeDisplayName(msg.playerName);
         if (msg.playerColor) client.color = sanitizeColor(msg.playerColor);
         if (typeof msg.roomId === 'string') joinRoom(client, msg.roomId);
         break;
       }
-
-      case 'leave_room':
-        leaveCurrentRoom(client);
-        break;
-
+      case 'leave_room': leaveCurrentRoom(client); break;
       case 'chunk_sub': {
         if (!client.roomId) return;
         const room = rooms.get(client.roomId);
-        if (!room) return;
-        const data = getChunkDeltasPayload(room, msg.chunks);
-        if (Object.keys(data).length > 0) {
-          safeSend(ws, { type: 'chunk_deltas', chunks: data });
-        }
+        const p = room && room.players.get(client.id);
+        if (!p) return;
+        const dim = VALID_DIMS.has(msg.dim) ? msg.dim : p.dim;
+        const data = getChunkDeltasPayload(room, dim, msg.chunks);
+        if (Object.keys(data).length > 0) safeSend(ws, { type: 'chunk_deltas', dim, chunks: data });
         break;
       }
-
+      case 'dim_change': {
+        if (!client.roomId) return;
+        const room = rooms.get(client.roomId);
+        const p = room && room.players.get(client.id);
+        if (!p || !VALID_DIMS.has(msg.dim)) return;
+        p.dim = msg.dim;
+        const sp = getRoomSpawn(room, msg.dim);
+        p.x = sp.x; p.y = sp.y; p.z = sp.z;
+        safeSend(ws, { type: 'teleport', x: sp.x, y: sp.y, z: sp.z, dim: p.dim });
+        break;
+      }
       case 'move': {
         if (!client.roomId) return;
         const room = rooms.get(client.roomId);
         const p = room && room.players.get(client.id);
         if (!p) return;
         if (Number.isFinite(msg.x)) p.x = clamp(msg.x, -1000000, 1000000);
-        if (Number.isFinite(msg.y)) p.y = clamp(msg.y, -10, WORLD_H + 30);
+        if (Number.isFinite(msg.y)) p.y = clamp(msg.y, -20, WORLD_H + 60);
         if (Number.isFinite(msg.z)) p.z = clamp(msg.z, -1000000, 1000000);
         if (Number.isFinite(msg.yaw)) p.yaw = msg.yaw;
         if (Number.isFinite(msg.pitch)) p.pitch = clamp(msg.pitch, -1.55, 1.55);
@@ -776,55 +608,29 @@ wss.on('connection', (ws) => {
         if (Number.isFinite(msg.health)) p.health = clamp(msg.health, 0, 20);
         break;
       }
-
-      case 'block_set':
-        handleBlockSet(client, msg);
-        break;
-
-      case 'chat':
-        handleChat(client, msg);
-        break;
-
-      default:
-        break;
+      case 'block_set': handleBlockSet(client, msg); break;
+      case 'chat': handleChat(client, msg); break;
     }
   });
 
-  ws.on('close', () => {
-    lobbyClients.delete(ws);
-    leaveCurrentRoom(client, { silent: true });
-  });
-
-  ws.on('error', () => {
-    lobbyClients.delete(ws);
-    leaveCurrentRoom(client, { silent: true });
-  });
+  ws.on('close', () => { lobbyClients.delete(ws); leaveCurrentRoom(client, { silent: true }); });
+  ws.on('error', () => { lobbyClients.delete(ws); leaveCurrentRoom(client, { silent: true }); });
 });
 
-// ---------------------------------------------------------------------------
-// 15 Hz Authoritative Player Transform + Environment Sync Loop
-// ---------------------------------------------------------------------------
+// 15 Hz Authoritative State & Environment Sync
 let tickCount = 0;
-
 setInterval(() => {
   const now = Date.now();
   tickCount++;
-  const shouldSyncEnv = (tickCount % (TICK_HZ * 4)) === 0; // every 4 seconds
+  const shouldSyncEnv = (tickCount % (TICK_HZ * 4)) === 0;
 
   for (const room of rooms.values()) {
     if (room.players.size === 0) continue;
-
-    // Advance Minecraft day/night cycle (~12 real minutes per full 24000-tick day)
-    room.worldTime = (room.worldTime + 2.2) % DAY_LENGTH_TICKS;
+    if (room.gamerules.doDaylightCycle) room.worldTime = (room.worldTime + 2.2) % DAY_LENGTH_TICKS;
     room.weatherTicks -= 1;
     if (room.weatherTicks <= 0) {
-      if (room.weather === 'clear') {
-        room.weather = Math.random() < 0.78 ? 'rain' : 'thunder';
-        room.weatherTicks = 2500 + Math.floor(Math.random() * 3500);
-      } else {
-        room.weather = 'clear';
-        room.weatherTicks = 7000 + Math.floor(Math.random() * 9000);
-      }
+      room.weather = room.weather === 'clear' ? (Math.random() < 0.78 ? 'rain' : 'thunder') : 'clear';
+      room.weatherTicks = room.weather === 'clear' ? (7000 + Math.floor(Math.random() * 9000)) : (2500 + Math.floor(Math.random() * 3500));
       broadcastToRoom(room, { type: 'env_sync', worldTime: Math.floor(room.worldTime), weather: room.weather });
     } else if (shouldSyncEnv) {
       broadcastToRoom(room, { type: 'env_sync', worldTime: Math.floor(room.worldTime), weather: room.weather });
@@ -833,13 +639,10 @@ setInterval(() => {
     const players = [];
     for (const p of room.players.values()) {
       players.push({
-        id: p.id, name: p.name, color: p.color,
+        id: p.id, name: p.name, color: p.color, dim: p.dim,
         x: round2(p.x), y: round2(p.y), z: round2(p.z),
         yaw: round2(p.yaw), pitch: round2(p.pitch),
-        held: p.held,
-        swing: (now - p.swing) < 220 ? 1 : 0,
-        sneak: p.sneak,
-        health: p.health
+        held: p.held, swing: (now - p.swing) < 220 ? 1 : 0, sneak: p.sneak, health: p.health
       });
     }
     broadcastToRoom(room, { type: 'state', players });
@@ -849,11 +652,8 @@ setInterval(() => {
 setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.isAlive) { ws.terminate(); continue; }
-    ws.isAlive = false;
-    ws.ping();
+    ws.isAlive = false; ws.ping();
   }
 }, HEARTBEAT_MS);
 
-server.listen(PORT, () => {
-  console.log(`PocketCraft PE Server listening on http://localhost:${PORT}`);
-});
+server.listen(PORT, () => console.log(`PocketCraft Bedrock 1.8.0 Server listening on http://localhost:${PORT}`));

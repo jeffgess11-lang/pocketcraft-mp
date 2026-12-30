@@ -67,13 +67,64 @@ export const RECIPES = [
   { out: 124, count: 9, req: [[44, 1]], needTable: false },
   { out: 125, count: 9, req: [[45, 1]], needTable: false },
 
+  // Bedrock 1.8.0 Expansion Crafting (Wood families, Update Aquatic, Redstone, Portals, Gear)
+  { out: 159, count: 4, req: [[156, 1]], needTable: false }, // Jungle Planks
+  { out: 160, count: 4, req: [[157, 1]], needTable: false }, // Acacia Planks
+  { out: 161, count: 4, req: [[158, 1]], needTable: false }, // Dark Oak Planks
+  { out: 166, count: 6, req: [[184, 6]], needTable: true },  // Scaffolding (1.8.0!)
+  { out: 167, count: 3, req: [[19, 6]], needTable: true },   // Oak Door
+  { out: 168, count: 1, req: [[47, 3], [19, 3]], needTable: true }, // Red Bed
+  { out: 168, count: 1, req: [[51, 3], [19, 3]], needTable: true },
+  { out: 173, count: 1, req: [[300, 1], [301, 8]], needTable: true }, // Conduit (Update Aquatic!)
+  { out: 172, count: 1, req: [[307, 9]], needTable: true },  // Sea Lantern
+  { out: 169, count: 1, req: [[307, 4]], needTable: false }, // Prismarine
+  { out: 174, count: 1, req: [[175, 9]], needTable: true },  // Dried Kelp Block
+  { out: 278, count: 1, req: [[306, 5]], needTable: true },  // Turtle Shell
+  { out: 189, count: 1, req: [[15, 4], [125, 2], [308, 1]], needTable: true }, // Enchanting Table
+  { out: 190, count: 1, req: [[4, 3], [299, 1]], needTable: true },  // Brewing Stand
+  { out: 191, count: 1, req: [[43, 3], [123, 4]], needTable: true }, // Anvil
+  { out: 192, count: 1, req: [[25, 5], [15, 3], [302, 1]], needTable: true }, // Beacon
+  { out: 193, count: 1, req: [[15, 8], [276, 1]], needTable: true }, // Ender Chest
+  { out: 194, count: 1, req: [[19, 8], [125, 1]], needTable: true }, // Jukebox
+  { out: 196, count: 1, req: [[296, 1], [121, 1]], needTable: false }, // Redstone Torch
+  { out: 197, count: 1, req: [[31, 1], [296, 4]], needTable: true },  // Redstone Lamp
+  { out: 199, count: 1, req: [[4, 1], [121, 1]], needTable: false },  // Lever
+  { out: 200, count: 1, req: [[19, 3], [4, 4], [123, 1], [296, 1]], needTable: true }, // Piston
+  { out: 151, count: 1, req: [[298, 4]], needTable: false },          // Quartz Block
+  { out: 154, count: 1, req: [[304, 9]], needTable: true },           // Slime Block
+  { out: 267, count: 1, req: [[19, 5]], needTable: true },            // Oak Boat
+  { out: 268, count: 1, req: [[121, 3]], needTable: true },           // Fishing Rod
+  { out: 269, count: 1, req: [[123, 1], [6, 1]], needTable: false },  // Flint and Steel
+  { out: 266, count: 1, req: [[19, 6], [123, 1]], needTable: true },  // Shield
+  { out: 273, count: 4, req: [[121, 1], [6, 1]], needTable: false },  // Arrows
+  { out: 276, count: 1, req: [[275, 1], [299, 1]], needTable: false },// Eye of Ender
+  { out: 277, count: 3, req: [[129, 1], [71, 1]], needTable: false }, // Firework Rocket
+  { out: 291, count: 1, req: [[130, 1], [124, 8]], needTable: true }, // Golden Apple
+  { out: 303, count: 3, req: [[128, 1]], needTable: false },          // Bone Meal
+  { out: 310, count: 3, req: [[25, 3]], needTable: true },            // Water Bottles
+  { out: 260, count: 1, req: [[19, 2], [121, 2]], needTable: true },  // Wooden Hoe
+  { out: 262, count: 1, req: [[123, 2], [121, 2]], needTable: true }, // Iron Hoe
+  { out: 256, count: 1, req: [[124, 3], [121, 2]], needTable: true }, // Golden Pickaxe
+  { out: 259, count: 1, req: [[124, 2], [121, 1]], needTable: true }, // Golden Sword
+
   // Furnace Smelting Recipes (available when opening a Furnace!)
-  { out: 123, count: 1, req: [[39, 1], [122, 1]], furnace: true }, // Iron Ore + Coal -> Iron Ingot
-  { out: 124, count: 1, req: [[40, 1], [122, 1]], furnace: true }, // Gold Ore + Coal -> Gold Ingot
-  { out: 25,  count: 1, req: [[5, 1],  [122, 1]], furnace: true }, // Sand + Coal -> Glass
-  { out: 3,   count: 1, req: [[4, 1],  [122, 1]], furnace: true }, // Cobble + Coal -> Stone
-  { out: 23,  count: 1, req: [[8, 1],  [122, 1]], furnace: true }, // Clay + Coal -> Brick Block
-  { out: 133, count: 1, req: [[131, 1],[122, 1]], furnace: true }  // Raw Meat + Coal -> Cooked Steak
+  { out: 123, count: 1, req: [[39, 1], [122, 1]], furnace: true },
+  { out: 124, count: 1, req: [[40, 1], [122, 1]], furnace: true },
+  { out: 25,  count: 1, req: [[5, 1],  [122, 1]], furnace: true },
+  { out: 3,   count: 1, req: [[4, 1],  [122, 1]], furnace: true },
+  { out: 23,  count: 1, req: [[8, 1],  [122, 1]], furnace: true },
+  { out: 133, count: 1, req: [[131, 1],[122, 1]], furnace: true },
+  { out: 293, count: 1, req: [[292, 1],[122, 1]], furnace: true }, // Cooked Cod
+
+  // Brewing Stand Potion Recipes (Bedrock 1.8.0!)
+  { out: 311, count: 1, req: [[310, 1], [71, 1]], brewing: true },  // Swiftness
+  { out: 312, count: 1, req: [[310, 1], [36, 1]], brewing: true },  // Healing
+  { out: 313, count: 1, req: [[310, 1], [299, 1]], brewing: true }, // Strength
+  { out: 314, count: 1, req: [[310, 1], [100, 1]], brewing: true }, // Fire Resistance
+  { out: 315, count: 1, req: [[310, 1], [292, 1]], brewing: true }, // Water Breathing
+  { out: 316, count: 1, req: [[310, 1], [294, 1]], brewing: true }, // Night Vision
+  { out: 317, count: 1, req: [[310, 1], [188, 1]], brewing: true }, // Regeneration
+  { out: 318, count: 1, req: [[310, 1], [305, 1]], brewing: true }  // Slow Falling (Phantom Membrane!)
 ];
 
 export function countInventoryItems(slots) {
@@ -97,7 +148,8 @@ export function canCraftRecipe(recipe, counts) {
 export function getAvailableRecipes(mode = 'inventory') {
   return RECIPES.filter((r) => {
     if (mode === 'furnace') return Boolean(r.furnace);
-    if (r.furnace) return false;
+    if (mode === 'brewing') return Boolean(r.brewing);
+    if (r.furnace || r.brewing) return false;
     if (mode === 'table') return true;
     return !r.needTable;
   });

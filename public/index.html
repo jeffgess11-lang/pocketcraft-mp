@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>PocketCraft — Minecraft Pocket Edition</title>
+  <title>PocketCraft — Minecraft Bedrock 1.8.0</title>
   <link rel="stylesheet" href="/css/mcpe.css">
   <script type="importmap">
     {
@@ -25,8 +25,8 @@
   <div id="main-menu">
     <div class="mc-logo-wrap">
       <h1 class="mc-title-main">POCKETCRAFT</h1>
-      <div class="mc-title-edition">POCKET EDITION</div>
-      <div id="mc-splash" class="mc-splash">Infinite Chunks!</div>
+      <div class="mc-title-edition">BEDROCK EDITION 1.8.0</div>
+      <div id="mc-splash" class="mc-splash">Update Aquatic + Pandas!</div>
     </div>
 
     <div class="main-menu-center">
@@ -44,7 +44,7 @@
     </div>
 
     <div class="main-menu-footer">
-      <span>PocketCraft PE • Textures: <a href="https://faithfulpack.net" target="_blank" rel="noopener" style="color:#a8e05f;">Faithful 32x</a></span>
+      <span>Bedrock 1.8.0 • Textures: <a href="https://faithfulpack.net" target="_blank" rel="noopener" style="color:#a8e05f;">Faithful 32x</a></span>
       <span id="menu-ws-status">Server: Connecting...</span>
     </div>
   </div>
@@ -83,6 +83,7 @@
           <select id="cw-mode" class="mc-select">
             <option value="survival">Survival</option>
             <option value="creative">Creative</option>
+            <option value="adventure">Adventure</option>
           </select>
         </div>
         <div>
@@ -166,11 +167,18 @@
       <button id="btn-hud-cam" class="hud-mini-btn" type="button" title="Camera View (F5)">&#x1F441;</button>
     </div>
 
-    <!-- Top Right: Hunger, Underwater Oxygen Bubbles, Room Badge -->
+    <!-- Top Right: Hunger, Underwater Oxygen Bubbles, Room Badge, Active Status Effects -->
     <div class="hud-status-right">
       <div id="hud-hunger-row" class="stat-row"></div>
       <div id="hud-bubbles-row" class="stat-row hidden"></div>
       <div id="hud-room-badge" class="hud-coords-box" style="color:#a8e05f;">HUB</div>
+      <div id="hud-effects-col" class="effects-col"></div>
+    </div>
+
+    <!-- Boss Health Bar (Ender Dragon / Wither) -->
+    <div id="boss-bar-wrap" class="hidden">
+      <div id="boss-bar-name">Ender Dragon</div>
+      <div class="boss-bar-track"><div id="boss-bar-fill"></div></div>
     </div>
 
     <div id="chat-feed"></div>
@@ -230,7 +238,7 @@
 
     <!-- Chat Input -->
     <form id="chat-bar" class="mc-panel dark hidden">
-      <input id="chat-input" class="mc-input" type="text" maxlength="180" autocomplete="off" placeholder="Chat or /tp, /spawn, /time set day, /weather rain, /gm c">
+      <input id="chat-input" class="mc-input" type="text" maxlength="200" autocomplete="off" placeholder="Chat or /give, /summon, /effect, /enchant, /dimension nether|end, /time, /weather">
       <button class="mc-btn green" type="submit" style="padding:8px 14px;">Send</button>
       <button id="btn-chat-close" class="mc-btn dark" type="button" style="padding:8px 10px;">X</button>
     </form>

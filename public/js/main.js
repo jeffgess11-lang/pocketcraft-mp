@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { atlasTex, ATLAS_COLS, crackTextures, drawAnimatedLiquids, steveFaceTex, actx, TILE_PX, loadFaithfulTextures } from './textures.js';
-import { ITEMS, getBreakDuration, clearIconCache } from './blocks.js';
+import { ITEMS, getBreakDuration, clearIconCache, findItemByQuery } from './blocks.js';
 import { addItemToSlots } from './crafting.js';
 import { InfiniteWorld, CHUNK_SIZE, WORLD_H, SEA_LEVEL, getSurfaceY, getBiomeAt } from './world.js';
 import { chunkUniforms } from './mesher.js';
 import { SkyWeatherSystem } from './sky.js';
-import { EntityManager } from './mobs.js';
+import { EntityManager, MOB_SPECS } from './mobs.js';
 import { PostFXPipeline, GPUAmbientParticles } from './postfx.js';
+import { StatusEffectManager, applyEnchantToSlot, getSlotEnchant, pulseRedstoneAround, tryIgniteNetherPortal } from './systems.js';
 import { sound } from './audio.js';
 import { MCPEUI, AVATAR_COLORS, loadSettings, saveSettings, loadLocalWorlds, saveLocalWorlds } from './ui.js';
 
@@ -105,9 +106,14 @@ class PocketCraftApp {
     this.worldName = 'HUB';
     this.worldSeed = 133701;
     this.worldType = 'infinite';
+    this.dimension = 'overworld';
     this.gameMode = 'creative';
     this.difficulty = 'normal';
     this.cheatsEnabled = true;
+    this.effects = new StatusEffectManager();
+    this.portalCooldown = 0;
+    this.leverStates = new Map();
+    this.customSpawn = null;
 
     // 36-slot Survival/Creative Inventory (0..8 = Hotbar, 9..35 = Backpack)
     this.inventory = new Array(36).fill(null);
@@ -135,7 +141,7 @@ class PocketCraftApp {
     this._initSceneObjects();
     this.world = new InfiniteWorld(this.scene);
     this.world.onRequestChunkSub = (chunks) => {
-      if (this.isMultiplayer && this.inWorld) this.wsSend({ type: 'chunk_sub', chunks });
+      if (this.isMultiplayer && this.inWorld) this.wsSend({ type: 'chunk_sub', dim: this.dimension, chunks });
     };
     this.sky = new SkyWeatherSystem(this.scene, this.hemiLight, this.sunLight);
     this.entities = new EntityManager(this.scene, this.world);
@@ -508,11 +514,15 @@ class PocketCraftApp {
     this.worldName = name;
     this.worldSeed = seed;
     this.worldType = worldType || 'infinite';
+    this.dimension = 'overworld';
     this.gameMode = gameMode || 'survival';
     this.difficulty = difficulty || 'normal';
     this.cheatsEnabled = cheats !== undefined ? cheats : true;
+    this.effects.clear();
+    this.portalCooldown = 0;
+    this.customSpawn = null;
 
-    this.world.reset({ seed, worldType: this.worldType, bonusChest });
+    this.world.reset({ seed, worldType: this.worldType, dimension: 'overworld', bonusChest });
     this.sky.worldTime = worldTime || 1800;
     this.sky.weather = weather || 'clear';
 
@@ -555,16 +565,47 @@ class PocketCraftApp {
 
   setGameMode(mode) {
     this.gameMode = mode;
-    if (mode === 'survival') { this.player.flying = false; this._updateFlyControlsUI(); }
+    if (mode !== 'creative') { this.player.flying = false; this._updateFlyControlsUI(); }
     this.ui.renderHotbar();
     this.ui.showToast(`Game mode set to ${mode}`);
+  }
+
+  travelToDimension(dim) {
+    if (!['overworld', 'nether', 'end'].includes(dim) || dim === this.dimension) return;
+    this.portalCooldown = 4.0;
+    if (this.isMultiplayer) {
+      this.wsSend({ type: 'dim_change', dim });
+      return;
+    }
+    this._applyDimensionSwitch(dim, null);
+  }
+
+  _applyDimensionSwitch(dim, spawnPos) {
+    this.dimension = dim;
+    this.entities.clear();
+    this._clearRemotePlayers();
+    this.world.switchDimension(dim);
+    const sp = spawnPos || (dim === 'nether' ? { x: 0.5, y: 66, z: 0.5 }
+      : dim === 'end' ? { x: 0.5, y: 72, z: 0.5 }
+      : { x: 0.5, y: Math.max(getSurfaceY(this.worldSeed, this.worldType, 0, 0, 'overworld'), SEA_LEVEL) + 2.2, z: 0.5 });
+    this.player.x = sp.x; this.player.y = sp.y; this.player.z = sp.z;
+    this.player.vx = 0; this.player.vy = 0; this.player.vz = 0;
+    this.player.fallPeakY = sp.y;
+    this.world.updateStreaming(sp.x, sp.z, Math.min(3, this.settings.renderDist), 80);
+    sound.playPickup();
+    const label = dim === 'nether' ? 'The Nether' : dim === 'end' ? 'The End' : 'The Overworld';
+    this.ui.showToast(`Entered ${label}`);
+    this.ui.addChatLine({ system: true, text: `Travelled to ${label}.` });
   }
 
   teleportToSpawn() {
     if (this.isMultiplayer) {
       this.wsSend({ type: 'chat', text: '/spawn' });
+    } else if (this.customSpawn) {
+      this.player.x = this.customSpawn.x; this.player.y = this.customSpawn.y; this.player.z = this.customSpawn.z;
+      this.player.vx = 0; this.player.vy = 0; this.player.vz = 0; this.player.fallPeakY = this.player.y;
     } else {
-      const sy = Math.max(getSurfaceY(this.worldSeed, this.worldType, 0, 0), this.worldType === 'flat' ? 4 : SEA_LEVEL) + 2.2;
+      const sy = Math.max(getSurfaceY(this.worldSeed, this.worldType, 0, 0, this.dimension), this.worldType === 'flat' ? 4 : SEA_LEVEL) + 2.2;
       this.player.x = 0.5; this.player.y = sy; this.player.z = 0.5;
       this.player.vx = 0; this.player.vy = 0; this.player.vz = 0;
       this.player.fallPeakY = sy;
@@ -575,7 +616,27 @@ class PocketCraftApp {
     this.player.health = 20;
     this.player.hunger = 20;
     this.player.air = 10;
+    this.effects.clear();
     this.teleportToSpawn();
+  }
+
+  _setBlockUnified(x, y, z, id, force = false) {
+    if (this.isMultiplayer) this.wsSend({ type: 'block_set', dim: this.dimension, x, y, z, blockId: id, force });
+    else this.world.setBlock(x, y, z, id, true);
+  }
+
+  _igniteTNT(tx, ty, tz) {
+    sound.playMob('creeper_hiss');
+    this.ui.showToast('TNT ignited!');
+    setTimeout(() => {
+      if (!this.inWorld) return;
+      sound.playMob('explode');
+      for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+        if (dx * dx + dy * dy + dz * dz > 5) continue;
+        const bx = tx + dx, by = ty + dy, bz = tz + dz;
+        if (by > 1 && this.world.getBlock(bx, by, bz) !== 11) this._setBlockUnified(bx, by, bz, 0, true);
+      }
+    }, 1800);
   }
 
   runCommand(text) {
@@ -583,10 +644,26 @@ class PocketCraftApp {
       this.wsSend({ type: 'chat', text });
       return;
     }
+    this._executeLocalCommand(text);
+  }
+
+  _executeLocalCommand(text) {
     const parts = text.slice(1).trim().split(/\s+/);
     const cmd = (parts[0] || '').toLowerCase();
+
     if (cmd === 'spawn') { this.teleportToSpawn(); this.ui.addChatLine({ system: true, text: 'Teleported to spawn.' }); }
-    else if (cmd === 'time') {
+    else if (cmd === 'spawnpoint') {
+      this.customSpawn = { x: this.player.x, y: this.player.y, z: this.player.z };
+      this.ui.addChatLine({ system: true, text: `Set spawnpoint to ${Math.floor(this.player.x)}, ${Math.floor(this.player.y)}, ${Math.floor(this.player.z)}` });
+    } else if (cmd === 'tp' || cmd === 'teleport') {
+      if (parts.length === 4 && parts.slice(1).every((v) => Number.isFinite(Number(v)))) {
+        this.player.x = Number(parts[1]); this.player.y = Number(parts[2]); this.player.z = Number(parts[3]);
+        this.player.fallPeakY = this.player.y;
+        this.ui.addChatLine({ system: true, text: `Teleported to ${this.player.x}, ${this.player.y}, ${this.player.z}` });
+      }
+    } else if (cmd === 'dimension' || cmd === 'dim') {
+      this.travelToDimension((parts[1] || '').toLowerCase());
+    } else if (cmd === 'time') {
       const presets = { day: 1000, noon: 6000, sunset: 12000, night: 14000, midnight: 18000 };
       const v = presets[(parts[2] || parts[1] || '').toLowerCase()];
       if (v !== undefined) { this.sky.worldTime = v; this.ui.addChatLine({ system: true, text: `Set time to ${v}` }); }
@@ -595,9 +672,59 @@ class PocketCraftApp {
       if (['clear', 'rain', 'thunder'].includes(w)) { this.sky.weather = w; this.ui.addChatLine({ system: true, text: `Weather set to ${w}` }); }
     } else if (cmd === 'gamemode' || cmd === 'gm') {
       const m = (parts[1] || '').toLowerCase();
-      this.setGameMode((m === 'c' || m === 'creative' || m === '1') ? 'creative' : 'survival');
+      this.setGameMode((m === 'c' || m === 'creative' || m === '1') ? 'creative' : (m === 'a' || m === 'adventure' || m === '2') ? 'adventure' : 'survival');
+    } else if (cmd === 'difficulty') {
+      const d = (parts[1] || '').toLowerCase();
+      if (['peaceful', 'easy', 'normal', 'hard'].includes(d)) { this.difficulty = d; this.ui.addChatLine({ system: true, text: `Difficulty set to ${d}` }); }
+    } else if (cmd === 'give') {
+      const count = Number.isInteger(Number(parts[parts.length - 1])) && parts.length > 2 ? Math.min(64, Math.max(1, Number(parts.pop()))) : 1;
+      const item = findItemByQuery(parts.slice(1).join(' '));
+      if (!item) { this.ui.addChatLine({ system: true, text: `Unknown item "${parts.slice(1).join(' ')}"` }); return; }
+      addItemToSlots(this.inventory, item.id, count);
+      this.ui.renderHotbar(); this._updateHeldMesh();
+      this.ui.addChatLine({ system: true, text: `Gave ${count}x ${item.name}` });
+    } else if (cmd === 'summon') {
+      const mType = (parts[1] || '').toLowerCase();
+      const spawned = this.entities.spawnMob(mType, this.player.x + 2, this.player.y + 1, this.player.z + 2);
+      this.ui.addChatLine({ system: true, text: spawned ? `Summoned ${mType}!` : `Unknown mob. Try: panda, cat, dolphin, turtle, drowned, phantom, wither, ender_dragon, villager, iron_golem` });
+    } else if (cmd === 'effect') {
+      const eff = (parts[1] || '').toLowerCase();
+      if (eff === 'clear') { this.effects.clear(); this.ui.addChatLine({ system: true, text: 'Cleared all status effects.' }); return; }
+      const dur = parseInt(parts[2], 10) || 60;
+      const amp = parseInt(parts[3], 10) || 1;
+      const ok = this.effects.add(eff, dur, amp);
+      if (ok === 'instant_heal') { this.player.health = 20; this.ui.addChatLine({ system: true, text: 'Applied Instant Health!' }); }
+      else this.ui.addChatLine({ system: true, text: ok ? `Applied ${eff} (${dur}s)` : 'Unknown effect. Try: speed, strength, night_vision, water_breathing, slow_falling, regeneration, fire_resistance, conduit_power' });
+    } else if (cmd === 'enchant') {
+      const enc = (parts[1] || '').toLowerCase();
+      const lvl = parseInt(parts[2], 10) || 1;
+      const held = this.inventory[this.selectedSlot];
+      const ok = held && applyEnchantToSlot(held, enc, lvl);
+      this.ui.addChatLine({ system: true, text: ok ? `Enchanted held item with ${enc} ${lvl}!` : 'Hold an item & use e.g. /enchant sharpness 5' });
+    } else if (cmd === 'setblock' && parts.length >= 5) {
+      const x = Math.floor(Number(parts[1])), y = Math.floor(Number(parts[2])), z = Math.floor(Number(parts[3]));
+      const item = findItemByQuery(parts.slice(4).join(' '));
+      if (item && item.isBlock) { this._setBlockUnified(x, y, z, item.id, true); this.ui.addChatLine({ system: true, text: `Placed ${item.name} at ${x}, ${y}, ${z}` }); }
+    } else if (cmd === 'fill' && parts.length >= 8) {
+      const [x1, y1, z1, x2, y2, z2] = parts.slice(1, 7).map((n) => Math.floor(Number(n)));
+      const item = findItemByQuery(parts.slice(7).join(' '));
+      if (item && item.isBlock) {
+        let n = 0;
+        for (let x = Math.min(x1, x2); x <= Math.max(x1, x2) && n < 512; x++)
+          for (let y = Math.min(y1, y2); y <= Math.max(y1, y2) && n < 512; y++)
+            for (let z = Math.min(z1, z2); z <= Math.max(z1, z2) && n < 512; z++) { this._setBlockUnified(x, y, z, item.id, true); n++; }
+        this.ui.addChatLine({ system: true, text: `Filled ${n} blocks with ${item.name}` });
+      }
+    } else if (cmd === 'clear') {
+      this.inventory.fill(null); this.ui.renderHotbar(); this._updateHeldMesh();
+      this.ui.addChatLine({ system: true, text: 'Cleared inventory.' });
+    } else if (cmd === 'kill') {
+      this._damagePlayer(999, 0, 0, 'Killed by command.');
+    } else if (cmd === 'locate') {
+      const cx = Math.floor(this.player.x / 16) + 3, cz = Math.floor(this.player.z / 16) + 2;
+      this.ui.addChatLine({ system: true, text: `Nearest ${parts[1] || 'structure'} is around (${cx * 16}, ~70, ${cz * 16})` });
     } else {
-      this.ui.addChatLine({ system: true, text: 'Commands: /spawn, /time set day|night, /weather clear|rain|thunder, /gamemode c|s' });
+      this.ui.addChatLine({ system: true, text: 'Bedrock 1.8 Commands: /give, /summon, /effect, /enchant, /fill, /setblock, /dimension <overworld|nether|end>, /time, /weather, /gamemode, /difficulty, /tp, /spawn, /clear, /kill' });
     }
   }
 
@@ -642,13 +769,19 @@ class PocketCraftApp {
       case 'gamemode':
         this.setGameMode(msg.gameMode);
         break;
+      case 'difficulty':
+        this.difficulty = msg.difficulty;
+        break;
+      case 'client_cmd':
+        this._executeLocalCommand(msg.text);
+        break;
       case 'state': {
         if (!this.inWorld || !this.isMultiplayer) break;
         const seen = new Set();
         const list = msg.players || [];
         document.getElementById('hud-room-badge').textContent = `${this.worldName} (${list.length} online)`;
         for (const p of list) {
-          if (p.id === this.selfId) continue;
+          if (p.id === this.selfId || (p.dim && p.dim !== this.dimension)) continue;
           seen.add(p.id);
           this._upsertRemotePlayer(p);
         }
@@ -678,9 +811,13 @@ class PocketCraftApp {
         this.ui.showToast(msg.reason || 'Action rejected');
         break;
       case 'teleport':
-        this.player.x = msg.x; this.player.y = msg.y; this.player.z = msg.z;
-        this.player.vx = 0; this.player.vy = 0; this.player.vz = 0;
-        this.player.fallPeakY = msg.y;
+        if (msg.dim && msg.dim !== this.dimension) {
+          this._applyDimensionSwitch(msg.dim, { x: msg.x, y: msg.y, z: msg.z });
+        } else {
+          this.player.x = msg.x; this.player.y = msg.y; this.player.z = msg.z;
+          this.player.vx = 0; this.player.vy = 0; this.player.vz = 0;
+          this.player.fallPeakY = msg.y;
+        }
         break;
       case 'chat':
         this.ui.addChatLine(msg);
@@ -778,15 +915,21 @@ class PocketCraftApp {
     sound.unlock();
     this.player.swingAnim = 1.0;
 
-    // 1. Check mob melee attack first!
+    // 1. Check mob melee attack first (with Sharpness / Strength / Knockback enchantments!)
     _lookDir.set(0, 0, -1).applyEuler(_camEuler).normalize();
     const heldSlot = this.inventory[this.selectedSlot];
-    const dmg = (heldSlot && ITEMS[heldSlot.id]?.damage) || 2;
-    const res = this.entities.tryAttackMob(this.player.x, this.player.y + EYE_STAND, this.player.z, _lookDir.x, _lookDir.y, _lookDir.z, dmg);
+    const baseDmg = (heldSlot && ITEMS[heldSlot.id]?.damage) || 2;
+    const enchDmg = getSlotEnchant(heldSlot, 'sharpness') * 1.5 + getSlotEnchant(heldSlot, 'impaling') * 2 + this.effects.level('strength') * 3;
+    const knock = 1 + getSlotEnchant(heldSlot, 'knockback') * 0.7;
+    const res = this.entities.tryAttackMob(this.player.x, this.player.y + EYE_STAND, this.player.z, _lookDir.x, _lookDir.y, _lookDir.z, baseDmg + enchDmg, knock);
     if (res) {
-      if (res === 'killed') this._addXP(0.35);
+      if (res === 'boss_killed') { this._addXP(10.0); this.ui.showToast('Boss Defeated! +10 Levels!'); }
+      else if (res === 'killed') this._addXP(0.35);
       return;
     }
+
+    // Adventure mode restricts breaking blocks
+    if (this.gameMode === 'adventure') { this.ui.showToast('Adventure Mode: Cannot break blocks'); return; }
 
     // 2. Start mining targeted block
     this.mining.active = true;
@@ -807,67 +950,158 @@ class PocketCraftApp {
     sound.unlock();
     this.player.swingAnim = 1.0;
 
-    // 1. Check interactive block (Crafting Table / Furnace)
-    if (this.targetHit.hit && !this.player.sneaking) {
-      const hitBlock = ITEMS[this.world.getBlock(this.targetHit.bx, this.targetHit.by, this.targetHit.bz)];
-      if (hitBlock?.interactive === 'crafting') { this.ui.openInventory('table'); return; }
-      if (hitBlock?.interactive === 'furnace') { this.ui.openInventory('furnace'); return; }
+    _lookDir.set(0, 0, -1).applyEuler(_camEuler).normalize();
+
+    // 1. Check Villager Trading interaction!
+    const interactMob = this.entities.findInteractMob(this.player.x, this.player.y + EYE_STAND, this.player.z, _lookDir.x, _lookDir.y, _lookDir.z);
+    if (interactMob && interactMob.spec.interactive === 'trade') {
+      this.ui.openInventory('trade');
+      return;
     }
 
     const slot = this.inventory[this.selectedSlot];
     const item = slot ? ITEMS[slot.id] : null;
+
+    // 2. Check interactive block (Crafting, Furnace, Brewing, Enchanting, Bed, Lever, Lamp, Beacon, Jukebox, Door)
+    if (this.targetHit.hit && !this.player.sneaking) {
+      const { bx, by, bz } = this.targetHit;
+      const hitId = this.world.getBlock(bx, by, bz);
+      const hitBlock = ITEMS[hitId];
+      if (hitBlock?.interactive === 'crafting') { this.ui.openInventory('table'); return; }
+      if (hitBlock?.interactive === 'furnace') { this.ui.openInventory('furnace'); return; }
+      if (hitBlock?.interactive === 'brewing') { this.ui.openInventory('brewing'); return; }
+      if (hitBlock?.interactive === 'enchant') { this.ui.openInventory('enchant'); return; }
+      if (hitBlock?.interactive === 'bed') {
+        this.customSpawn = { x: bx + 0.5, y: by + 1.2, z: bz + 0.5 };
+        if (this.isMultiplayer) this.wsSend({ type: 'chat', text: '/spawnpoint' });
+        if (this.sky.worldTime > 12000) {
+          if (this.isMultiplayer) this.wsSend({ type: 'chat', text: '/time set day' });
+          else this.sky.worldTime = 1000;
+          this.ui.showToast('Slept through the night! Spawnpoint set.');
+        } else {
+          this.ui.showToast('Respawn point set!');
+        }
+        return;
+      }
+      if (hitBlock?.interactive === 'lever') {
+        const lk = `${bx},${by},${bz}`;
+        const nextOn = !this.leverStates.get(lk);
+        this.leverStates.set(lk, nextOn);
+        sound.playClick();
+        pulseRedstoneAround(this.world, bx, by, bz, nextOn, (x, y, z, id) => this._setBlockUnified(x, y, z, id, true), (tx, ty, tz) => this._igniteTNT(tx, ty, tz));
+        this.ui.showToast(nextOn ? 'Redstone: ON' : 'Redstone: OFF');
+        return;
+      }
+      if (hitBlock?.interactive === 'lamp') {
+        this._setBlockUnified(bx, by, bz, hitId === 197 ? 198 : 197);
+        sound.playClick(); return;
+      }
+      if (hitBlock?.interactive === 'beacon') {
+        this.effects.add('speed', 120, 2); this.effects.add('haste', 120, 2); this.effects.add('regeneration', 60, 1);
+        sound.playPickup(); this.ui.showToast('Beacon Power Activated!'); return;
+      }
+      if (hitBlock?.interactive === 'jukebox') {
+        sound.playPickup(); this.ui.showToast('Now Playing: C418 - Cat'); return;
+      }
+      // Flint & Steel on TNT ignites TNT!
+      if (hitId === 30 && item?.specialUse === 'flint_steel') {
+        this._igniteTNT(bx, by, bz); return;
+      }
+    }
+
     if (!item) return;
 
-    // 2. Eat Food in Survival!
+    // 3. Drink Potions / Eat Food (with Status Effects!)
+    if (item.potion) {
+      const res = this.effects.add(item.potion.effect, item.potion.dur, item.potion.amp);
+      if (res === 'instant_heal') this.player.health = Math.min(20, this.player.health + 8);
+      if (item.food) this.player.hunger = Math.min(20, this.player.hunger + item.food);
+      sound.playEat();
+      this.ui.showToast(`Used ${item.name}!`);
+      if (this.gameMode === 'survival') { slot.count -= 1; if (slot.count <= 0) this.inventory[this.selectedSlot] = null; this.ui.renderHotbar(); this._updateHeldMesh(); }
+      return;
+    }
+    if (item.specialUse === 'milk') {
+      this.effects.clear(); sound.playEat(); this.ui.showToast('Cleared all status effects'); return;
+    }
     if (item.food > 0 && this.gameMode === 'survival' && (this.player.hunger < 20 || this.player.health < 20)) {
       this.player.hunger = Math.min(20, this.player.hunger + item.food);
       this.player.health = Math.min(20, this.player.health + Math.ceil(item.food / 2));
-      slot.count -= 1;
-      if (slot.count <= 0) this.inventory[this.selectedSlot] = null;
-      sound.playEat();
-      this.ui.renderHotbar();
-      this._updateHeldMesh();
-      return;
+      slot.count -= 1; if (slot.count <= 0) this.inventory[this.selectedSlot] = null;
+      sound.playEat(); this.ui.renderHotbar(); this._updateHeldMesh(); return;
     }
 
-    // 3. Equip Armor directly on USE!
+    // 4. Special Bedrock 1.8.0 Tools & Projectiles (Trident, Bow, Pearl, Snowball, Firework, Flint & Steel, Hoe, Buckets, Fishing Rod!)
+    if (item.projectile || item.id === 118) {
+      const kind = item.id === 118 ? 'arrow' : item.projectile;
+      if (kind === 'firework' && this.armor.chest?.id === 265 && !this.player.onGround) {
+        // Elytra Firework Rocket Boost!
+        this.player.vx = _lookDir.x * 19; this.player.vy = _lookDir.y * 14 + 3; this.player.vz = _lookDir.z * 19;
+        sound.playMob('creeper_hiss');
+      }
+      const speed = kind === 'trident' ? 24 : kind === 'arrow' ? 28 : 19;
+      const dmg = kind === 'trident' ? 9 + getSlotEnchant(slot, 'impaling') * 2 : kind === 'arrow' ? 6 : 1;
+      const loyalty = kind === 'trident' ? Math.max(1, getSlotEnchant(slot, 'loyalty')) : 0;
+      this.entities.spawnProjectile(kind, this.player.x, this.player.y + EYE_STAND, this.player.z, _lookDir.x * speed, _lookDir.y * speed + 2, _lookDir.z * speed, { damage: dmg, loyalty });
+      sound.playClick();
+      if (this.gameMode === 'survival' && kind !== 'trident' && item.id !== 118) {
+        slot.count -= 1; if (slot.count <= 0) this.inventory[this.selectedSlot] = null;
+        this.ui.renderHotbar(); this._updateHeldMesh();
+      }
+      return;
+    }
+    if (item.specialUse === 'fishing') {
+      sound.playSplash();
+      const catchRoll = Math.random();
+      const loot = catchRoll > 0.92 ? 300 : catchRoll > 0.72 ? 301 : 292;
+      addItemToSlots(this.inventory, loot, 1);
+      this.ui.renderHotbar(); this.ui.showToast(`Caught ${ITEMS[loot].name}!`);
+      return;
+    }
+    if (item.specialUse === 'hoe' && this.targetHit.hit) {
+      const b = this.world.getBlock(this.targetHit.bx, this.targetHit.by, this.targetHit.bz);
+      if (b === 1 || b === 2) { this._setBlockUnified(this.targetHit.bx, this.targetHit.by, this.targetHit.bz, 155); sound.playBlock('grass', true); return; }
+    }
+    if (item.specialUse === 'flint_steel' && this.targetHit.hit) {
+      const px = this.targetHit.bx + this.targetHit.nx, py = this.targetHit.by + this.targetHit.ny, pz = this.targetHit.bz + this.targetHit.nz;
+      const litPortal = tryIgniteNetherPortal(this.world, px, py, pz, (x, y, z, id) => this._setBlockUnified(x, y, z, id, true));
+      if (litPortal) { sound.playPickup(); this.ui.showToast('Nether Portal Ignited!'); return; }
+      this._setBlockUnified(px, py, pz, 87); sound.playClick(); return;
+    }
+    if ((item.specialUse === 'water_bucket' || item.specialUse === 'lava_bucket') && this.targetHit.hit) {
+      const px = this.targetHit.bx + this.targetHit.nx, py = this.targetHit.by + this.targetHit.ny, pz = this.targetHit.bz + this.targetHit.nz;
+      this._setBlockUnified(px, py, pz, item.specialUse === 'water_bucket' ? 12 : 72);
+      sound.playSplash(); return;
+    }
+
+    // 5. Equip Armor / Elytra / Turtle Shell directly on USE!
     if (item.armorSlot) {
       const prev = this.armor[item.armorSlot];
-      this.armor[item.armorSlot] = { id: item.id, count: 1 };
+      this.armor[item.armorSlot] = { id: item.id, count: 1, enchants: slot.enchants };
       this.inventory[this.selectedSlot] = prev || null;
-      sound.playClick();
-      this.ui.renderHotbar();
-      this._updateHeldMesh();
+      sound.playClick(); this.ui.renderHotbar(); this._updateHeldMesh();
       this.ui.showItemToast(`Equipped ${item.name}`);
       return;
     }
 
-    // 4. Place Block on targeted face
+    // 6. Place Block
     if (!item.isBlock || !this.targetHit.hit) return;
-    const px = this.targetHit.bx + this.targetHit.nx;
-    const py = this.targetHit.by + this.targetHit.ny;
-    const pz = this.targetHit.bz + this.targetHit.nz;
+    const px = this.targetHit.bx + this.targetHit.nx, py = this.targetHit.by + this.targetHit.ny, pz = this.targetHit.bz + this.targetHit.nz;
     if (py < 0 || py >= WORLD_H) return;
-
     if (item.solid) {
       const ox = (this.player.x + PLAYER_RADIUS > px) && (this.player.x - PLAYER_RADIUS < px + 1);
       const oz = (this.player.z + PLAYER_RADIUS > pz) && (this.player.z - PLAYER_RADIUS < pz + 1);
       const oy = (this.player.y + PLAYER_HEIGHT > py) && (this.player.y < py + (item.shape === 'slab' ? 0.5 : 1));
       if (ox && oy && oz) return;
     }
-
-    if (this.isMultiplayer) {
-      this.wsSend({ type: 'block_set', x: px, y: py, z: pz, blockId: item.id });
-    } else {
-      this.world.setBlock(px, py, pz, item.id, true);
-      sound.playBlock(item.sound || 'stone', false);
+    this._setBlockUnified(px, py, pz, item.id);
+    if (!this.isMultiplayer) sound.playBlock(item.sound || 'stone', false);
+    if (item.id === 196 || item.id === 153) {
+      pulseRedstoneAround(this.world, px, py, pz, true, (x, y, z, id) => this._setBlockUnified(x, y, z, id, true), (tx, ty, tz) => this._igniteTNT(tx, ty, tz));
     }
-
     if (this.gameMode === 'survival') {
-      slot.count -= 1;
-      if (slot.count <= 0) this.inventory[this.selectedSlot] = null;
-      this.ui.renderHotbar();
-      this._updateHeldMesh();
+      slot.count -= 1; if (slot.count <= 0) this.inventory[this.selectedSlot] = null;
+      this.ui.renderHotbar(); this._updateHeldMesh();
     }
   }
 
@@ -1231,7 +1465,14 @@ class PocketCraftApp {
     p.inLava = (feetB === 72 || headB === 72);
     if (p.inWater && !wasInWater) sound.playSplash();
 
-    const baseSpd = p.flying ? 9.5 : (p.inWater ? 3.2 : (sneak ? 2.1 : 5.0));
+    // Status effects speed / jump / elytra / scaffolding / portal travel!
+    this.portalCooldown = Math.max(0, this.portalCooldown - dt);
+    this.effects.update(dt, p, (dmg, reason) => this._damagePlayer(dmg, 0, 0, reason));
+    if (this.armor.head?.id === 278 && !p.inWater) this.effects.add('water_breathing', 10, 1); // Turtle Shell!
+
+    const effSpeed = 1 + this.effects.level('speed') * 0.25 - this.effects.level('slowness') * 0.2 + (p.inWater && (this.effects.has('dolphins_grace') || this.effects.has('conduit_power')) ? 0.65 : 0);
+    const inScaff = (feetB === 166 || feetB === 86);
+    const baseSpd = (p.flying ? 9.5 : (p.inWater ? 3.4 : (sneak ? 2.1 : 5.1))) * Math.max(0.4, effSpeed);
     const wishVx = (_moveRight.x * moveX - _moveFwd.x * moveZ) * baseSpd;
     const wishVz = (_moveRight.z * moveX - _moveFwd.z * moveZ) * baseSpd;
     const blend = Math.min(1, (p.onGround || p.flying ? 16 : 6) * dt);
@@ -1240,20 +1481,45 @@ class PocketCraftApp {
 
     const jumpHeld = this.touch.jumpHeld || Boolean(this.keys[' ']);
     const downHeld = this.touch.downHeld || Boolean(this.keys['shift']);
+    const wearingElytra = (this.armor.chest?.id === 265);
 
     if (p.flying) {
       const targetVy = jumpHeld ? 7.0 : (downHeld ? -7.0 : 0);
       p.vy += (targetVy - p.vy) * Math.min(1, 14 * dt);
       p.fallPeakY = p.y;
+    } else if (inScaff) {
+      p.vy = jumpHeld ? 4.5 : (sneak ? 0 : -1.8);
+      p.fallPeakY = p.y;
+    } else if (wearingElytra && !p.onGround && jumpHeld && p.vy < 0) {
+      // Smooth Elytra Gliding!
+      p.vy = Math.max(p.vy - 3.5 * dt, -2.2);
+      p.vx += _moveFwd.x * 11 * dt; p.vz += _moveFwd.z * 11 * dt;
+      p.fallPeakY = p.y;
     } else if (p.inWater || p.inLava) {
       p.vy -= 5.8 * dt;
-      if (jumpHeld) p.vy = 3.5;
+      if (jumpHeld) p.vy = 3.6;
       if (p.vy < -3.2) p.vy = -3.2;
       p.fallPeakY = p.y;
     } else {
-      p.vy -= 22.5 * dt;
-      if (p.vy < -28) p.vy = -28;
-      if (jumpHeld && p.onGround) { p.vy = 7.9; p.onGround = false; }
+      const grav = this.effects.has('slow_falling') ? 4.2 : 22.5;
+      p.vy -= grav * dt;
+      if (p.vy < (this.effects.has('slow_falling') ? -2.8 : -28)) p.vy = this.effects.has('slow_falling') ? -2.8 : -28;
+      if (jumpHeld && p.onGround) {
+        p.vy = 7.9 + this.effects.level('jump_boost') * 1.6;
+        p.onGround = false;
+      }
+    }
+
+    // Dimension Portal Teleport (Nether Portal 201 / End Portal 203)!
+    if (this.portalCooldown <= 0) {
+      if (feetB === 201 || headB === 201) {
+        this.travelToDimension(this.dimension === 'nether' ? 'overworld' : 'nether');
+        return;
+      }
+      if (feetB === 203 || headB === 203) {
+        this.travelToDimension(this.dimension === 'end' ? 'overworld' : 'end');
+        return;
+      }
     }
 
     // X sweep + Authentic MCPE Auto-Jump & Sneak Edge Guard!
@@ -1298,8 +1564,14 @@ class PocketCraftApp {
         }
         p.y = bestTop;
         p.onGround = true;
-        if (fallDist > 3.5 && !p.inWater && this.gameMode === 'survival') {
-          this._damagePlayer(Math.floor(fallDist - 3), 0, 0, 'You fell from a high place.');
+        const underLand = this.world.getBlock(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
+        if (underLand === 154 && !sneak && fallDist > 0.6) {
+          // Bouncy Slime Block!
+          p.vy = Math.min(14, Math.sqrt(fallDist * 28)); p.onGround = false; p.fallPeakY = p.y;
+        } else if (fallDist > 3.5 && !p.inWater && !this.effects.has('slow_falling') && this.gameMode === 'survival') {
+          const ff = getSlotEnchant(this.armor.feet, 'feather_falling');
+          const fd = Math.max(0, Math.floor(fallDist - 3 - ff * 1.2));
+          if (fd > 0) this._damagePlayer(fd, 0, 0, 'You fell from a high place.');
         } else if (fallDist > 1.2) {
           sound.playLand();
         }
@@ -1320,13 +1592,13 @@ class PocketCraftApp {
       }
     }
 
-    // Survival vitals (Lava, Drowning, Hunger & Regeneration)
+    // Survival vitals (Lava, Magma, Drowning, Hunger & Regeneration)
     if (this.gameMode === 'survival') {
-      if (p.inLava && p.lavaCd <= 0) {
+      if (p.inLava && p.lavaCd <= 0 && !this.effects.has('fire_resistance')) {
         p.lavaCd = 0.65;
         this._damagePlayer(4, 0, 0, 'You tried to swim in lava.');
       }
-      if (headB === 12) {
+      if (headB === 12 && !this.effects.has('water_breathing') && !this.effects.has('conduit_power')) {
         p.air = Math.max(0, p.air - dt * 0.85);
         if (p.air <= 0 && p.hurtCd <= 0) this._damagePlayer(2, 0, 0, 'You drowned.');
       } else {
@@ -1518,25 +1790,26 @@ class PocketCraftApp {
       this.selectBox.visible = false;
     }
 
-    // Update Mobs & Collectible Item Drops
+    // Update Mobs, Bosses, Projectiles & Drops
+    const biome = getBiomeAt(this.worldSeed, Math.floor(this.player.x), Math.floor(this.player.z), this.dimension);
     this.entities.update(dt, this.player, {
       difficulty: this.difficulty,
       gameMode: this.gameMode,
       worldTime: this.sky.worldTime,
+      dimension: this.dimension,
+      biome,
       onPlayerDamage: (dmg, dx, dz) => this._damagePlayer(dmg, dx, dz, 'You were slain by a mob.'),
+      onEffect: (name, dur, amp) => this.effects.add(name, dur, amp),
+      onPearlLand: (tx, ty, tz) => { this.player.x = tx; this.player.y = ty; this.player.z = tz; this.player.fallPeakY = ty; sound.playPickup(); },
       onPickup: (id, count) => {
         const added = addItemToSlots(this.inventory, id, count);
         if (added > 0) { this.ui.renderHotbar(); this._updateHeldMesh(); return true; }
         return false;
       },
       onExplode: (ex, ey, ez) => {
-        // Creeper crater!
         for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
           const bx = Math.floor(ex + dx), by = Math.floor(ey + dy), bz = Math.floor(ez + dz);
-          if (by > 1 && this.world.getBlock(bx, by, bz) !== 11) {
-            if (this.isMultiplayer) this.wsSend({ type: 'block_set', x: bx, y: by, z: bz, blockId: 0 });
-            else this.world.setBlock(bx, by, bz, 0, true);
-          }
+          if (by > 1 && this.world.getBlock(bx, by, bz) !== 11) this._setBlockUnified(bx, by, bz, 0, true);
         }
       }
     });
@@ -1551,13 +1824,14 @@ class PocketCraftApp {
       pt.mesh.position.x += pt.vx * dt; pt.mesh.position.y += pt.vy * dt; pt.mesh.position.z += pt.vz * dt;
     }
 
-    // Update Sky, Sun, Moon, Stars, Clouds, Rain/Snow & Underwater Tint
+    // Update Dimension-Aware Sky, Sun, Moon, Stars, Aurora, Clouds, Rain/Snow & Underwater Tint
     const headBlock = this.world.getBlock(Math.floor(this.player.x), Math.floor(this.player.y + EYE_STAND), Math.floor(this.player.z));
     const underwater = (headBlock === 12);
     document.getElementById('underwater-tint').classList.toggle('hidden', !underwater);
-    const biome = getBiomeAt(this.worldSeed, Math.floor(this.player.x), Math.floor(this.player.z));
     this.sky.update(dt, this.player.x, this.player.y, this.player.z, {
       underwater, biome, renderDist: this.settings.renderDist,
+      dimension: this.dimension,
+      nightVision: this.effects.has('night_vision'),
       onThunder: () => sound.playThunder()
     });
 
@@ -1575,7 +1849,7 @@ class PocketCraftApp {
       });
     }
 
-    // HUD Status Refresh (~8 Hz to avoid DOM thrash on iPad)
+    // HUD Status Refresh (~8 Hz)
     if (now - this.lastHudSync >= 120) {
       this.lastHudSync = now;
       this.ui.updateSurvivalHUD({
@@ -1588,7 +1862,10 @@ class PocketCraftApp {
         level: this.player.level,
         showCoords: this.settings.showCoords,
         x: this.player.x, y: this.player.y, z: this.player.z,
-        biome
+        biome,
+        dimension: this.dimension,
+        effects: this.effects.getList(),
+        boss: this.entities.getActiveBoss()
       });
     }
 

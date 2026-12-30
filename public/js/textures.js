@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
 export const TILE_PX = 32;
-export const ATLAS_COLS = 16;
-export const ATLAS_SIZE = TILE_PX * ATLAS_COLS; // 512x512 -> 256 slots of 32x32
+export const ATLAS_COLS = 32;
+export const ATLAS_SIZE = TILE_PX * ATLAS_COLS; // 1024x1024 -> 1024 slots of 32x32
 
 export const T = {};
 let nextTile = 0;
@@ -648,6 +648,411 @@ function buildAtlas() {
   };
   makeArmorSet('iron', '#d1d5db', '#ffffff');
   makeArmorSet('diamond', '#22d3ee', '#a5f3fc');
+  makeArmorSet('leather', '#8c5530', '#b57445');
+  makeArmorSet('gold', '#facc15', '#fef08a');
+  makeArmorSet('chain', '#71717a', '#d4d4d8');
+
+  // =========================================================================
+  // BEDROCK 1.8.0 EXPANSION TILES (Update Aquatic, 6 Woods, Nether, End,
+  // Redstone, Functional, Coral, Bamboo, Scaffolding, Trident, Elytra, Potions)
+  // =========================================================================
+  makeTile('diorite', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 201);
+      px(x, y, h > 0.72 ? rgb(140, 140, 145) : rgb(212 + h * 30, 212 + h * 30, 216 + h * 28));
+    }
+  });
+  makeTile('andesite', ({ noiseFill }) => noiseFill(134, 136, 138, 18, 202));
+  makeTile('coarse_dirt', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 203);
+      px(x, y, h > 0.8 ? rgb(110, 110, 108) : rgb(118 + h * 28, 84 + h * 22, 58 + h * 18));
+    }
+  });
+  makeTile('podzol_top', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 204);
+      px(x, y, h > 0.65 ? rgb(138, 84, 38) : rgb(98 + h * 28, 66 + h * 20, 34));
+    }
+  });
+  makeTile('podzol_side', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 205);
+      px(x, y, y < 4 ? rgb(124 + h * 24, 74 + h * 18, 34) : rgb(126 + h * 24, 90 + h * 20, 62));
+    }
+  });
+  makeTile('mycelium_top', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 206);
+      px(x, y, rgb(116 + h * 28, 100 + h * 24, 114 + h * 28));
+    }
+  });
+  makeTile('mycelium_side', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 207);
+      px(x, y, y < 4 ? rgb(122 + h * 20, 104 + h * 20, 118 + h * 20) : rgb(130 + h * 22, 92 + h * 18, 64));
+    }
+  });
+  makeTile('red_sand', ({ noiseFill }) => noiseFill(192, 104, 52, 14, 208));
+  makeTile('red_sandstone_side', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      let d = (pxHash(x, y, 209) - 0.5) * 16;
+      if (y === 4 || y === 10) d -= 20;
+      px(x, y, rgb(184 + d, 96 + d * 0.7, 44 + d * 0.5));
+    }
+  });
+  makeTile('packed_ice', ({ noiseFill }) => noiseFill(142, 184, 238, 14, 210));
+  makeTile('blue_ice', ({ noiseFill }) => noiseFill(116, 168, 250, 14, 211));
+  makeTile('soul_sand', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 212);
+      const eye = ((x === 4 || x === 10) && y === 5) || (x === 7 && y === 11);
+      px(x, y, eye ? rgb(42, 30, 24) : rgb(84 + h * 22, 64 + h * 18, 52 + h * 16));
+    }
+  });
+  makeTile('end_stone', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 213);
+      px(x, y, h > 0.78 ? rgb(194, 198, 142) : rgb(224 + (h - 0.5) * 26, 226 + (h - 0.5) * 26, 168 + (h - 0.5) * 22));
+    }
+  });
+  makeTile('end_stone_bricks', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const m = y === 0 || y === 8 || (y < 8 ? x === 0 : x === 8);
+      const h = (pxHash(x, y, 214) - 0.5) * 16;
+      px(x, y, m ? rgb(172, 174, 128) : rgb(222 + h, 224 + h, 166 + h));
+    }
+  });
+  makeTile('magma', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 215);
+      if (h > 0.68) px(x, y, rgb(255, 168 + h * 60, 28));
+      else if (h > 0.50) px(x, y, rgb(210, 68, 18));
+      else px(x, y, rgb(56 + h * 24, 24, 22));
+    }
+  });
+  makeTile('nether_quartz_ore', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 216);
+      px(x, y, rgb(118 + (h - 0.5) * 40, 50 + (h - 0.5) * 20, 50 + (h - 0.5) * 20));
+    }
+    [[3,3],[4,3],[3,4],[11,4],[12,4],[6,8],[7,8],[8,9],[11,11],[12,12],[4,12]].forEach(([sx, sy]) => px(sx, sy, '#f3efe6'));
+  });
+  makeTile('quartz_block', ({ noiseFill, px }) => {
+    noiseFill(236, 232, 224, 6, 217);
+    for (let i = 0; i < 16; i++) { px(i, 15, '#c8c2b6'); px(15, i, '#c8c2b6'); }
+  });
+  makeTile('coal_block', ({ noiseFill }) => noiseFill(28, 28, 32, 10, 218));
+  makeTile('redstone_block', ({ px, fill }) => {
+    fill(0, 0, 16, 16, '#b91c1c');
+    for (let y = 1; y < 15; y++) for (let x = 1; x < 15; x++) {
+      const h = pxHash(x, y, 219);
+      px(x, y, rgb(186 + h * 58, 22 + h * 24, 22 + h * 20));
+    }
+  });
+  makeTile('slime_block', ({ fill }) => {
+    fill(0, 0, 16, 16, 'rgba(116, 208, 86, 0.78)');
+    fill(3, 3, 10, 10, 'rgba(92, 184, 64, 0.90)');
+    fill(5, 5, 2, 2, '#d9f99d');
+  });
+
+  // Extra 3 Wood Families (Jungle, Acacia, Dark Oak) + Stripped Log + Scaffolding + Door + Bed + Farmland
+  makeTile('jungle_log_side', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 220);
+      px(x, y, (y % 4 === 1 && h > 0.7) ? rgb(72, 106, 42) : rgb(94 + h * 22, 74 + h * 18, 42));
+    }
+  });
+  makeTile('acacia_log_side', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const s = (x % 3 === 0) ? -14 : 6;
+      px(x, y, rgb(104 + s, 98 + s, 92 + s));
+    }
+  });
+  makeTile('dark_oak_log_side', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const s = (x % 3 === 0) ? -10 : 6;
+      px(x, y, rgb(60 + s, 44 + s, 28 + s));
+    }
+  });
+  makePlanks('jungle_planks', 168, 120, 86, 221);
+  makePlanks('acacia_planks', 184, 98, 52, 222);
+  makePlanks('dark_oak_planks', 74, 48, 28, 223);
+  makeTile('jungle_leaves', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 224);
+      if (h < 0.18 && (x + y) % 2 === 0) continue;
+      px(x, y, rgb(42 + h * 28, 148 + h * 46, 28 + h * 20));
+    }
+  });
+  makeTile('acacia_leaves', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 225);
+      if (h < 0.22 && (x + y) % 2 === 0) continue;
+      px(x, y, rgb(118 + h * 34, 144 + h * 38, 44 + h * 20));
+    }
+  });
+  makeTile('dark_oak_leaves', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 226);
+      if (h < 0.16 && (x + y) % 2 === 0) continue;
+      px(x, y, rgb(32 + h * 22, 98 + h * 34, 24 + h * 18));
+    }
+  });
+  makeTile('stripped_oak', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const s = (x % 3 === 0) ? -8 : 6;
+      px(x, y, rgb(184 + s, 148 + s, 90 + s));
+    }
+  });
+  makeTile('scaffolding_top', ({ fill }) => {
+    fill(0, 0, 16, 16, '#c8a656');
+    fill(2, 2, 12, 12, '#8a6830');
+    for (let i = 3; i < 13; i += 3) { fill(i, 2, 1, 12, '#d8b86a'); fill(2, i, 12, 1, '#d8b86a'); }
+  });
+  makeTile('scaffolding_side', ({ fill }) => {
+    fill(0, 0, 16, 3, '#c8a656');
+    fill(0, 0, 2, 16, '#a6823c'); fill(14, 0, 2, 16, '#a6823c');
+    fill(2, 7, 12, 2, '#b89448');
+  });
+  makeTile('oak_door', ({ fill }) => {
+    fill(0, 0, 16, 16, '#9c7342');
+    fill(2, 2, 5, 5, 'rgba(0,0,0,0)'); fill(9, 2, 5, 5, 'rgba(0,0,0,0)');
+    fill(2, 9, 12, 5, '#7c582e'); fill(12, 8, 2, 2, '#2b2b2b');
+  });
+  makeTile('bed_top', ({ fill }) => {
+    fill(0, 0, 16, 5, '#f3f4f6'); fill(0, 5, 16, 11, '#dc2626');
+    fill(0, 5, 16, 2, '#fca5a5');
+  });
+  makeTile('farmland', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const furrow = (y % 4 === 1) ? -22 : 0;
+      px(x, y, rgb(86 + furrow, 54 + furrow * 0.7, 32 + furrow * 0.5));
+    }
+  });
+
+  // Update Aquatic Ocean Blocks (Prismarine, Sea Lantern, Conduit, Kelp, Coral, Sponge, Sea Pickle!)
+  makeTile('prismarine', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 230);
+      px(x, y, rgb(76 + h * 36, 148 + h * 44, 138 + h * 38));
+    }
+  });
+  makeTile('prismarine_bricks', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const m = y % 4 === 0 || (x + (Math.floor(y / 4) % 2) * 4) % 8 === 0;
+      const h = (pxHash(x, y, 231) - 0.5) * 16;
+      px(x, y, m ? rgb(52, 108, 102) : rgb(86 + h, 168 + h, 154 + h));
+    }
+  });
+  makeTile('dark_prismarine', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const m = (x % 4 === 0 || y % 4 === 0);
+      px(x, y, m ? rgb(34, 68, 62) : rgb(52, 98, 88));
+    }
+  });
+  makeTile('sea_lantern', ({ fill, px }) => {
+    fill(0, 0, 16, 16, '#84b8b2');
+    fill(2, 2, 12, 12, '#c8f5f0');
+    fill(4, 4, 8, 8, '#ecfffe');
+    px(7, 7, '#ffffff'); px(8, 8, '#ffffff');
+  });
+  makeTile('conduit', ({ fill }) => {
+    fill(0, 0, 16, 16, '#a68262');
+    fill(2, 2, 12, 12, '#e2c4a8');
+    fill(5, 5, 6, 6, '#0891b2');
+    fill(6, 6, 4, 4, '#67e8f9');
+  });
+  makeTile('dried_kelp_block', ({ fill, px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 232);
+      px(x, y, rgb(34 + h * 24, 52 + h * 28, 28 + h * 18));
+    }
+    fill(0, 6, 16, 2, '#9c7844');
+  });
+  makeTile('kelp', ({ fill }) => {
+    fill(5, 0, 3, 16, '#2d7a32'); fill(8, 2, 3, 14, '#3d9c40'); fill(6, 4, 4, 3, '#4cb84e');
+  });
+  makeTile('seagrass', ({ fill }) => {
+    fill(3, 6, 2, 10, '#2e8a4c'); fill(7, 4, 2, 12, '#3ea85c'); fill(11, 7, 2, 9, '#2b7a44');
+  });
+  makeTile('sea_pickle', ({ fill }) => {
+    fill(6, 7, 4, 9, '#4e7a34'); fill(7, 5, 2, 2, '#fef08a'); fill(6, 6, 4, 1, '#a3e635');
+  });
+  const makeCoral = (name, c1, c2, seed) => makeTile(name, ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, seed);
+      px(x, y, h > 0.5 ? c1 : c2);
+    }
+  });
+  makeCoral('coral_tube', '#2563eb', '#60a5fa', 235);
+  makeCoral('coral_brain', '#db2777', '#f472b6', 236);
+  makeCoral('coral_bubble', '#9333ea', '#c084fc', 237);
+  makeCoral('coral_fire', '#dc2626', '#f87171', 238);
+  makeCoral('coral_horn', '#ca8a04', '#facc15', 239);
+  makeTile('sponge', ({ px, fill }) => {
+    fill(0, 0, 16, 16, '#d9c644');
+    [[3,3],[10,4],[6,8],[12,11],[4,12],[9,13]].forEach(([sx, sy]) => fill(sx, sy, 2, 2, '#9c8c26'));
+  });
+  makeTile('bamboo', ({ fill }) => {
+    fill(6, 0, 4, 16, '#65a30d'); fill(6, 5, 4, 1, '#3f6212'); fill(6, 11, 4, 1, '#3f6212');
+    fill(10, 3, 4, 2, '#4d7c0f'); fill(2, 9, 4, 2, '#4d7c0f');
+  });
+  makeTile('lily_pad', ({ fill }) => {
+    fill(2, 2, 12, 12, '#2d7a32'); fill(4, 1, 8, 14, '#388e3c'); fill(8, 8, 6, 3, 'rgba(0,0,0,0)');
+  });
+  makeTile('chorus_plant', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 240);
+      px(x, y, h > 0.6 ? rgb(104, 62, 118) : rgb(68, 38, 82));
+    }
+  });
+  makeTile('chorus_flower', ({ fill }) => {
+    fill(0, 0, 16, 16, '#7e4a8c'); fill(3, 3, 10, 10, '#d8b4fe'); fill(6, 6, 4, 4, '#ffffff');
+  });
+  makeTile('nether_wart_block', ({ fill }) => {
+    fill(3, 8, 3, 8, '#991b1b'); fill(7, 6, 3, 10, '#b91c1c'); fill(11, 9, 3, 7, '#7f1d1d');
+  });
+
+  // Functional, Redstone & Portal Blocks
+  makeTile('enchant_top', ({ fill }) => {
+    fill(0, 0, 16, 16, '#261838'); fill(2, 2, 12, 12, '#b91c1c'); fill(5, 5, 6, 6, '#facc15');
+  });
+  makeTile('enchant_side', ({ fill }) => {
+    fill(0, 0, 16, 16, '#1f142e'); fill(0, 0, 16, 4, '#b91c1c'); fill(2, 1, 3, 2, '#38bdf8'); fill(11, 1, 3, 2, '#38bdf8');
+  });
+  makeTile('brewing_stand', ({ fill }) => {
+    fill(2, 13, 12, 3, '#52525b'); fill(7, 2, 2, 11, '#eab308');
+    fill(3, 5, 4, 2, '#eab308'); fill(9, 5, 4, 2, '#eab308');
+    fill(3, 8, 3, 4, '#93c5fd'); fill(10, 8, 3, 4, '#f472b6');
+  });
+  makeTile('anvil', ({ fill }) => {
+    fill(2, 2, 12, 5, '#3f3f46'); fill(5, 7, 6, 5, '#27272a'); fill(2, 12, 12, 4, '#52525b');
+  });
+  makeTile('beacon', ({ fill }) => {
+    fill(0, 0, 16, 16, 'rgba(186, 238, 252, 0.85)');
+    fill(3, 3, 10, 10, '#67e8f9'); fill(5, 5, 6, 6, '#ffffff');
+    fill(2, 12, 12, 3, '#1e1b2e');
+  });
+  makeTile('ender_chest', ({ fill }) => {
+    fill(0, 0, 16, 16, '#133030'); fill(0, 0, 16, 2, '#0a1c1c'); fill(0, 14, 16, 2, '#0a1c1c');
+    fill(6, 5, 4, 4, '#2dd4bf');
+  });
+  makeTile('jukebox_top', ({ fill }) => {
+    fill(0, 0, 16, 16, '#6b3e26'); fill(4, 7, 8, 2, '#181818');
+  });
+  makeTile('redstone_dust', ({ fill }) => {
+    fill(0, 7, 16, 2, '#dc2626'); fill(7, 0, 2, 16, '#dc2626'); fill(6, 6, 4, 4, '#ef4444');
+  });
+  makeTile('redstone_torch', ({ fill }) => {
+    fill(7, 5, 2, 11, '#7c5329'); fill(6, 2, 4, 4, '#ef4444'); fill(7, 3, 2, 2, '#fca5a5');
+  });
+  makeTile('redstone_lamp_off', ({ fill }) => {
+    fill(0, 0, 16, 16, '#5c3a21'); fill(2, 2, 12, 12, '#784e2d'); fill(5, 5, 6, 6, '#96653c');
+  });
+  makeTile('redstone_lamp_on', ({ fill }) => {
+    fill(0, 0, 16, 16, '#b47832'); fill(2, 2, 12, 12, '#fcd34d'); fill(4, 4, 8, 8, '#fef9c3');
+  });
+  makeTile('lever', ({ fill }) => {
+    fill(5, 11, 6, 5, '#6b7280'); fill(7, 3, 2, 9, '#8c6239'); fill(6, 2, 4, 2, '#ef4444');
+  });
+  makeTile('piston_top', ({ fill }) => {
+    fill(0, 0, 16, 16, '#a6824c'); fill(0, 0, 16, 2, '#7c5d32'); fill(0, 14, 16, 2, '#7c5d32');
+  });
+  makeTile('piston_side', ({ fill }) => {
+    fill(0, 0, 16, 4, '#a6824c'); fill(0, 4, 16, 2, '#3f3f46'); fill(0, 6, 16, 10, '#787878');
+  });
+  makeTile('nether_portal', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const sw = Math.sin((x - 8) * 0.6 + (y - 8) * 0.6);
+      px(x, y, rgb(148 + sw * 55, 32 + sw * 20, 232 + sw * 20, 0.84));
+    }
+  });
+  makeTile('end_portal_frame', ({ fill }) => {
+    fill(0, 0, 16, 16, '#36685c'); fill(3, 3, 10, 10, '#dcdca2'); fill(5, 5, 6, 6, '#14b8a6');
+  });
+  makeTile('end_portal', ({ px }) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = pxHash(x, y, 244);
+      px(x, y, h > 0.90 ? '#5eead4' : h > 0.84 ? '#c084fc' : '#05070e');
+    }
+  });
+  makeTile('dragon_egg', ({ fill }) => {
+    fill(4, 2, 8, 13, '#181020'); fill(3, 5, 10, 8, '#1e1428'); fill(5, 5, 2, 2, '#a855f7'); fill(9, 9, 2, 2, '#a855f7');
+  });
+  makeTile('command_block', ({ fill }) => {
+    fill(0, 0, 16, 16, '#c28558'); fill(2, 2, 12, 12, '#8c5a36'); fill(5, 5, 6, 6, '#4ade80');
+  });
+  // Concrete & Stained Glass Highlights
+  [['concrete_white','#e5e7eb'],['concrete_red','#b91c1c'],['concrete_blue','#1d4ed8'],['concrete_yellow','#eab308'],['concrete_lime','#65a30d'],['concrete_cyan','#0891b2'],['concrete_black','#18181b'],['terracotta','#9a5b42']]
+    .forEach(([n, hex]) => makeTile(n, ({ fill }) => fill(0, 0, 16, 16, hex)));
+  [['glass_red','rgba(220,38,38,0.55)'],['glass_blue','rgba(37,99,235,0.55)'],['glass_lime','rgba(101,163,13,0.55)'],['glass_cyan','rgba(6,182,212,0.55)'],['glass_purple','rgba(147,51,234,0.55)']]
+    .forEach(([n, rgba]) => makeTile(n, ({ fill }) => { fill(0, 0, 16, 16, rgba); fill(0, 0, 16, 1, 'rgba(255,255,255,0.7)'); fill(0, 0, 1, 16, 'rgba(255,255,255,0.7)'); }));
+
+  // Bedrock 1.8.0 Iconic Items (Trident, Elytra, Shield, Fishing Rod, Flint & Steel, Ender Pearl, Buckets, Potions, Discs!)
+  makePick('gold_pick', '#facc15', '#ca8a04');
+  makeAxe('gold_axe', '#facc15', '#ca8a04');
+  makeShovel('gold_shovel', '#facc15', '#ca8a04');
+  makeSword('gold_sword', '#facc15', '#ca8a04');
+  const makeHoe = (name, c1) => makeTile(name, ({ px, fill }) => { drawStick(px); fill(7, 2, 6, 2, c1); fill(11, 4, 2, 2, c1); });
+  makeHoe('wood_hoe', '#b6894b'); makeHoe('stone_hoe', '#9ca3af'); makeHoe('iron_hoe', '#e5e7eb'); makeHoe('diamond_hoe', '#5eead4');
+
+  makeTile('item_trident', ({ px, fill }) => {
+    for (let i = 2; i <= 12; i++) px(i, 15 - i, '#2dd4bf');
+    fill(10, 2, 2, 4, '#5eead4'); fill(13, 2, 2, 4, '#5eead4'); fill(12, 1, 2, 4, '#99f6e4');
+  });
+  makeTile('item_elytra', ({ fill }) => {
+    fill(3, 3, 4, 10, '#9ca3af'); fill(9, 3, 4, 10, '#9ca3af'); fill(4, 4, 2, 8, '#cbd5e1'); fill(10, 4, 2, 8, '#cbd5e1');
+  });
+  makeTile('item_shield', ({ fill }) => {
+    fill(4, 2, 8, 12, '#8c6239'); fill(3, 2, 1, 12, '#9ca3af'); fill(12, 2, 1, 12, '#9ca3af'); fill(4, 2, 8, 1, '#9ca3af'); fill(4, 13, 8, 1, '#9ca3af');
+  });
+  makeTile('item_boat', ({ fill }) => { fill(2, 8, 12, 4, '#8c6239'); fill(4, 7, 8, 2, '#a87846'); });
+  makeTile('item_fishing_rod', ({ px }) => {
+    for (let i = 2; i <= 11; i++) px(i, 15 - i, '#8c6239');
+    for (let y = 5; y <= 13; y++) px(12, y, '#e5e7eb');
+    px(12, 13, '#ef4444');
+  });
+  makeTile('item_flint_steel', ({ fill }) => { fill(3, 4, 5, 7, '#d1d5db'); fill(9, 7, 4, 5, '#3f3f46'); fill(8, 5, 2, 2, '#f97316'); });
+  makeTile('item_water_bucket', ({ fill }) => { fill(4, 5, 8, 8, '#9ca3af'); fill(5, 5, 6, 3, '#3b82f6'); });
+  makeTile('item_lava_bucket', ({ fill }) => { fill(4, 5, 8, 8, '#9ca3af'); fill(5, 5, 6, 3, '#f97316'); });
+  makeTile('item_milk_bucket', ({ fill }) => { fill(4, 5, 8, 8, '#9ca3af'); fill(5, 5, 6, 3, '#ffffff'); });
+  makeTile('item_arrow', ({ px }) => { for (let i = 3; i <= 12; i++) px(i, 15 - i, '#8c6239'); px(12, 3, '#e5e7eb'); px(13, 2, '#e5e7eb'); px(3, 12, '#f3f4f6'); });
+  makeTile('item_snowball', ({ fill }) => { fill(4, 4, 8, 8, '#f1f5f9'); fill(5, 5, 5, 5, '#ffffff'); });
+  makeTile('item_ender_pearl', ({ fill }) => { fill(4, 4, 8, 8, '#0f766e'); fill(5, 5, 6, 6, '#14b8a6'); fill(6, 6, 2, 2, '#99f6e4'); });
+  makeTile('item_eye_ender', ({ fill }) => { fill(4, 4, 8, 8, '#15803d'); fill(5, 5, 6, 6, '#4ade80'); fill(7, 5, 2, 6, '#111827'); });
+  makeTile('item_firework', ({ fill }) => { fill(6, 3, 4, 10, '#dc2626'); fill(6, 6, 4, 2, '#ffffff'); fill(6, 10, 4, 2, '#ffffff'); });
+  makeTile('item_turtle_shell', ({ fill }) => { fill(3, 5, 10, 7, '#15803d'); fill(4, 6, 8, 4, '#22c55e'); });
+  makeTile('item_golden_apple', ({ fill }) => { fill(7, 2, 2, 3, '#7c5329'); fill(4, 5, 8, 7, '#eab308'); fill(5, 4, 6, 9, '#facc15'); fill(6, 6, 2, 2, '#fef9c3'); });
+  makeTile('item_cod', ({ fill }) => { fill(3, 6, 9, 4, '#a69882'); fill(12, 5, 2, 6, '#8c7e68'); fill(5, 7, 1, 1, '#111'); });
+  makeTile('item_carrot', ({ fill }) => { fill(4, 8, 7, 4, '#f97316'); fill(10, 5, 3, 4, '#22c55e'); });
+  makeTile('item_emerald', ({ fill }) => { fill(5, 3, 6, 10, '#16a34a'); fill(6, 4, 4, 8, '#4ade80'); fill(6, 5, 2, 2, '#dcfce7'); });
+  makeTile('item_redstone', ({ fill }) => { fill(4, 5, 8, 7, '#dc2626'); fill(6, 4, 4, 8, '#ef4444'); });
+  makeTile('item_lapis', ({ fill }) => { fill(5, 4, 6, 8, '#1d4ed8'); fill(6, 5, 4, 5, '#60a5fa'); });
+  makeTile('item_quartz', ({ fill }) => { fill(5, 4, 6, 8, '#e7e5e4'); fill(6, 5, 4, 5, '#ffffff'); });
+  makeTile('item_blaze_rod', ({ px }) => { for (let i = 3; i <= 12; i++) { px(i, 15 - i, '#f59e0b'); px(i + 1, 15 - i, '#fef08a'); } });
+  makeTile('item_heart_sea', ({ fill }) => { fill(4, 4, 8, 8, '#0284c7'); fill(5, 5, 6, 6, '#38bdf8'); fill(6, 6, 3, 3, '#e0f2fe'); });
+  makeTile('item_nautilus', ({ fill }) => { fill(4, 4, 8, 8, '#e7d5c0'); fill(6, 6, 4, 4, '#a67c52'); });
+  makeTile('item_nether_star', ({ fill }) => { fill(7, 2, 2, 12, '#ffffff'); fill(2, 7, 12, 2, '#ffffff'); fill(5, 5, 6, 6, '#fef08a'); });
+  makeTile('item_bone_meal', ({ fill }) => { fill(4, 5, 8, 7, '#e5e7eb'); fill(5, 6, 6, 5, '#ffffff'); });
+  makeTile('item_slimeball', ({ fill }) => { fill(4, 4, 8, 8, '#4ade80'); fill(5, 5, 4, 4, '#bbf7d0'); });
+  makeTile('item_phantom_mem', ({ fill }) => { fill(3, 5, 10, 6, '#cbd5e1'); fill(5, 6, 6, 4, '#f1f5f9'); });
+  makeTile('item_scute', ({ fill }) => { fill(4, 5, 8, 6, '#22c55e'); fill(5, 6, 6, 4, '#4ade80'); });
+  makeTile('item_prismarine_shard', ({ fill }) => { fill(5, 4, 6, 8, '#2dd4bf'); fill(6, 5, 3, 5, '#99f6e4'); });
+  makeTile('item_book', ({ fill }) => { fill(4, 3, 8, 10, '#8c5328'); fill(5, 4, 6, 8, '#fef3c7'); });
+  makeTile('item_disc', ({ fill }) => { fill(3, 4, 10, 8, '#18181b'); fill(6, 6, 4, 4, '#4ade80'); });
+  const makePotion = (name, col) => makeTile(name, ({ fill }) => {
+    fill(6, 2, 4, 3, '#cbd5e1'); fill(4, 5, 8, 9, 'rgba(203,213,225,0.85)'); fill(5, 7, 6, 6, col);
+  });
+  makePotion('potion_water', '#38bdf8');
+  makePotion('potion_speed', '#7dd3fc');
+  makePotion('potion_heal', '#ef4444');
+  makePotion('potion_strength', '#991b1b');
+  makePotion('potion_fire', '#f97316');
+  makePotion('potion_water_breath', '#2563eb');
+  makePotion('potion_night', '#312e81');
+  makePotion('potion_regen', '#ec4899');
+  makePotion('potion_slowfall', '#e2e8f0');
 }
 
 export function drawAnimatedLiquids(frame) {
@@ -718,14 +1123,14 @@ function buildNormalAndPBRAtlases() {
   const metalTiles = new Set([T.iron_block, T.gold_block, T.diamond_block, T.emerald_block, T.nether_reactor]);
   const oreTiles = new Set([T.iron_ore, T.gold_ore, T.diamond_ore, T.lapis_ore, T.redstone_ore, T.emerald_ore]);
   const glossyTiles = new Set([T.water, T.ice, T.glass, T.diamond_block, T.gold_block, T.iron_block, T.emerald_block, T.lapis_block, T.obsidian]);
-  const emissiveFull = new Set([T.lava, T.glowstone, T.fire]);
-  const emissivePartial = new Set([T.torch, T.jack_front, T.nether_reactor, T.glowing_obsidian]);
-  const smoothTiles = new Set([T.water, T.ice, T.glass, T.snow, T.clay]);
-  const leafTiles = new Set([T.oak_leaves, T.birch_leaves, T.spruce_leaves, T.tall_grass, T.flower_yellow, T.flower_cyan, T.flower_red, T.sapling, T.sugar_cane, T.wheat]);
+  const emissiveFull = new Set([T.lava, T.glowstone, T.fire, T.sea_lantern, T.beacon, T.redstone_lamp_on, T.nether_portal, T.end_portal]);
+  const emissivePartial = new Set([T.torch, T.redstone_torch, T.jack_front, T.nether_reactor, T.glowing_obsidian, T.magma, T.conduit, T.sea_pickle]);
+  const smoothTiles = new Set([T.water, T.ice, T.packed_ice, T.blue_ice, T.glass, T.snow, T.clay, T.slime_block]);
+  const leafTiles = new Set([T.oak_leaves, T.birch_leaves, T.spruce_leaves, T.jungle_leaves, T.acacia_leaves, T.dark_oak_leaves, T.tall_grass, T.flower_yellow, T.flower_cyan, T.flower_red, T.sapling, T.sugar_cane, T.wheat, T.kelp, T.seagrass, T.bamboo]);
 
   const lumAt = (ox, oy, x, y) => {
-    const wx = ox + ((x + 16) & 15);
-    const wy = oy + ((y + 16) & 15);
+    const wx = ox + ((x + TILE_PX) & (TILE_PX - 1));
+    const wy = oy + ((y + TILE_PX) & (TILE_PX - 1));
     const i = (wy * ATLAS_SIZE + wx) * 4;
     return (src[i] * 0.299 + src[i + 1] * 0.587 + src[i + 2] * 0.114) / 255;
   };

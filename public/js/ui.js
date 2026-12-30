@@ -1,6 +1,7 @@
 import { ITEMS, ITEM_LIST, getItemIconCanvas } from './blocks.js';
 import { HUD_ICONS, steveFaceTex, drawTileSlice, T } from './textures.js';
 import { countInventoryItems, canCraftRecipe, getAvailableRecipes, consumeIngredients, addItemToSlots } from './crafting.js';
+import { ENCHANTMENTS, applyEnchantToSlot, VILLAGER_TRADES } from './systems.js';
 import { sound } from './audio.js';
 
 export const AVATAR_COLORS = [
@@ -378,8 +379,8 @@ export class MCPEUI {
   // -------------------------------------------------------------------------
   // HUD Rendering (Hearts, Armor, Hunger, Bubbles, XP, Hotbar)
   // -------------------------------------------------------------------------
-  updateSurvivalHUD({ gameMode, health, hunger, armor, air, xp, level, showCoords, x, y, z, biome }) {
-    const isSurv = gameMode === 'survival';
+  updateSurvivalHUD({ gameMode, health, hunger, armor, air, xp, level, showCoords, x, y, z, biome, dimension, effects, boss }) {
+    const isSurv = (gameMode === 'survival' || gameMode === 'adventure');
     const heartsEl = document.getElementById('hud-hearts-row');
     const hungerEl = document.getElementById('hud-hunger-row');
     const armorEl = document.getElementById('hud-armor-row');
@@ -432,7 +433,24 @@ export class MCPEUI {
     const coordsBox = document.getElementById('hud-coords-box');
     coordsBox.classList.toggle('hidden', !showCoords);
     if (showCoords) {
-      coordsBox.textContent = `Position: ${Math.floor(x)}, ${Math.floor(y)}, ${Math.floor(z)} (${biome})`;
+      const dimTag = dimension && dimension !== 'overworld' ? ` [${dimension.toUpperCase()}]` : '';
+      coordsBox.textContent = `Position: ${Math.floor(x)}, ${Math.floor(y)}, ${Math.floor(z)} (${biome})${dimTag}`;
+    }
+
+    // Active Status Effects
+    const effCol = document.getElementById('hud-effects-col');
+    if (effCol) {
+      effCol.innerHTML = (effects || []).map((e) => `<div class="effect-pill" style="color:${e.color}">${e.icon} ${e.label} ${e.amp > 1 ? e.amp : ''} (${e.dur}s)</div>`).join('');
+    }
+
+    // Boss Health Bar (Ender Dragon / Wither)
+    const bossWrap = document.getElementById('boss-bar-wrap');
+    if (bossWrap) {
+      bossWrap.classList.toggle('hidden', !boss);
+      if (boss) {
+        document.getElementById('boss-bar-name').textContent = boss.spec.title || 'Boss';
+        document.getElementById('boss-bar-fill').style.width = `${Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100))}%`;
+      }
     }
   }
 
@@ -599,9 +617,12 @@ export class MCPEUI {
     document.getElementById('btn-inv-split').classList.toggle('hidden', isCreative);
     document.getElementById('btn-inv-drop').classList.toggle('hidden', isCreative);
     document.getElementById('inv-title').textContent =
-      isCreative ? 'Creative Inventory' :
+      isCreative ? 'Creative Inventory (Bedrock 1.8.0)' :
       this.invMode === 'table' ? 'Crafting Table (3x3)' :
-      this.invMode === 'furnace' ? 'Furnace Smelting' : 'Survival Inventory & Crafting';
+      this.invMode === 'furnace' ? 'Furnace Smelting' :
+      this.invMode === 'brewing' ? 'Brewing Stand (Potions)' :
+      this.invMode === 'enchant' ? 'Enchanting Table' :
+      this.invMode === 'trade' ? 'Villager Trading' : 'Survival Inventory & Crafting';
 
     if (isCreative) {
       this.renderCreativeGrid();
@@ -639,13 +660,65 @@ export class MCPEUI {
     hbGrid.innerHTML = '';
     for (let i = 0; i < 9; i++) hbGrid.appendChild(this._makeInvSlotEl(i));
 
-    // Crafting / Smelting Recipe Panel
+    // Right Panel: Enchanting Table, Villager Trading, Brewing Stand, Furnace, or Crafting
     const craftPanel = document.getElementById('inv-craft-panel');
+    const counts = countInventoryItems(this.app.inventory);
+
+    if (this.invMode === 'enchant') {
+      const held = this.app.inventory[this.app.selectedSlot];
+      const hDef = held ? ITEMS[held.id] : null;
+      craftPanel.innerHTML = `<div style="font-size:12px; font-weight:900; color:#1c1c1c;">ENCHANT: ${hDef ? hDef.name : 'Hold a Tool/Weapon/Armor'} (XP Lvl: ${this.app.player.level})</div>`;
+      if (held && hDef) {
+        ENCHANTMENTS.forEach((enc) => {
+          const canAfford = this.app.gameMode === 'creative' || this.app.player.level >= enc.cost;
+          const row = document.createElement('div');
+          row.className = 'recipe-row ' + (canAfford ? 'can-craft' : 'locked');
+          row.innerHTML = `<div style="flex:1;"><div style="font-size:12px; font-weight:900;">${enc.name} (Max ${enc.max})</div><div style="font-size:10px; color:#333;">Cost: ${enc.cost} XP Levels</div></div>`;
+          if (canAfford) {
+            row.addEventListener('click', () => {
+              if (this.app.gameMode !== 'creative') this.app.player.level -= enc.cost;
+              const cur = (held.enchants && held.enchants[enc.id]) || 0;
+              applyEnchantToSlot(held, enc.id, Math.min(enc.max, cur + 1));
+              sound.playPickup();
+              this.showToast(`Enchanted ${hDef.name} with ${enc.name}!`);
+              this.renderInventoryModal();
+            });
+          }
+          craftPanel.appendChild(row);
+        });
+      }
+      return;
+    }
+
+    if (this.invMode === 'trade') {
+      craftPanel.innerHTML = `<div style="font-size:12px; font-weight:900; color:#1c1c1c;">VILLAGER TRADES (Emeralds: ${counts.get(295) || 0})</div>`;
+      VILLAGER_TRADES.forEach((tr) => {
+        const ok = (counts.get(tr.buy[0]) || 0) >= tr.buy[1];
+        const row = document.createElement('div');
+        row.className = 'recipe-row ' + (ok ? 'can-craft' : 'locked');
+        const clone = document.createElement('canvas'); clone.width = 32; clone.height = 32;
+        clone.getContext('2d').drawImage(getItemIconCanvas(tr.sell[0]), 0, 0);
+        const txt = document.createElement('div'); txt.style.flex = '1';
+        txt.innerHTML = `<div style="font-size:12px; font-weight:900;">[${tr.role}] ${tr.label}</div>`;
+        row.append(clone, txt);
+        if (ok) {
+          row.addEventListener('click', () => {
+            consumeIngredients(this.app.inventory, [tr.buy]);
+            addItemToSlots(this.app.inventory, tr.sell[0], tr.sell[1]);
+            sound.playPickup();
+            this.renderInventoryModal(); this.renderHotbar();
+          });
+        }
+        craftPanel.appendChild(row);
+      });
+      return;
+    }
+
     craftPanel.innerHTML = `<div style="font-size:12px; font-weight:900; color:#1c1c1c;">${
+      this.invMode === 'brewing' ? 'BREWING STAND (Tap to Brew)' :
       this.invMode === 'furnace' ? 'FURNACE RECIPES (Tap to Smelt)' :
       this.invMode === 'table' ? 'CRAFTING TABLE (Tap to Craft)' : 'CRAFTING 2x2 (Tap to Craft)'
     }</div>`;
-    const counts = countInventoryItems(this.app.inventory);
     const recipes = getAvailableRecipes(this.invMode).slice().sort((a, b) => {
       const ca = canCraftRecipe(a, counts) ? 0 : 1;
       const cb = canCraftRecipe(b, counts) ? 0 : 1;
@@ -920,7 +993,7 @@ export class MCPEUI {
       gmRow.className = 'setting-item';
       gmRow.innerHTML = '<span>Current Game Mode</span>';
       const gmGrp = document.createElement('div'); gmGrp.style.display = 'flex'; gmGrp.style.gap = '6px';
-      ['survival', 'creative'].forEach((m) => {
+      ['survival', 'creative', 'adventure'].forEach((m) => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'mc-btn ' + (this.app.gameMode === m ? 'green' : 'dark');
@@ -931,6 +1004,23 @@ export class MCPEUI {
       });
       gmRow.appendChild(gmGrp);
       pane.appendChild(gmRow);
+
+      // Dimension Travel Quick Controls (Overworld / The Nether / The End)
+      const dimRow = document.createElement('div');
+      dimRow.className = 'setting-item';
+      dimRow.innerHTML = '<span>Dimension Travel (Bedrock 1.8.0)</span>';
+      const dimGrp = document.createElement('div'); dimGrp.style.display = 'flex'; dimGrp.style.gap = '6px';
+      [['overworld', 'Overworld'], ['nether', 'The Nether'], ['end', 'The End']].forEach(([d, lbl]) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'mc-btn ' + (this.app.dimension === d ? 'green' : 'dark');
+        b.style.padding = '5px 9px'; b.style.fontSize = '12px';
+        b.textContent = lbl;
+        b.disabled = !this.app.inWorld || !this.app.cheatsEnabled;
+        b.addEventListener('click', () => { sound.playClick(); this.app.travelToDimension(d); this.renderSettingsPane(); });
+        dimGrp.appendChild(b);
+      });
+      dimRow.appendChild(dimGrp);
+      pane.appendChild(dimRow);
 
       const envRow = document.createElement('div');
       envRow.className = 'setting-item';

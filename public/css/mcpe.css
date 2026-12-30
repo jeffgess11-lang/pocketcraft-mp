@@ -939,7 +939,7 @@ input, select {
 
 #global-toast {
   position: fixed;
-  top: calc(52px + var(--safe-top));
+  top: calc(88px + var(--safe-top));
   left: 50%;
   transform: translateX(-50%);
   z-index: 95;
@@ -963,3 +963,48 @@ input, select {
   cursor: pointer;
 }
 .color-dot.selected { outline: 3px solid #ffffff; outline-offset: -3px; }
+
+/* Boss Bar (Ender Dragon / Wither) & Active Status Effects Pills */
+#boss-bar-wrap {
+  position: fixed;
+  top: calc(48px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(320px, 68vw);
+  text-align: center;
+  pointer-events: none;
+  z-index: 27;
+}
+#boss-bar-name {
+  font-size: 13px;
+  font-weight: 900;
+  color: #f5d0fe;
+  text-shadow: 2px 2px 0 #000;
+  margin-bottom: 3px;
+}
+.boss-bar-track {
+  width: 100%;
+  height: 10px;
+  background: #2e1038;
+  border: 2px solid #0f0714;
+}
+#boss-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #a855f7 0%, #ec4899 100%);
+}
+.effects-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  margin-top: 3px;
+}
+.effect-pill {
+  background: rgba(18, 18, 24, 0.72);
+  border: 1px solid rgba(255,255,255,0.28);
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 800;
+  text-shadow: 1px 1px 0 #000;
+}
