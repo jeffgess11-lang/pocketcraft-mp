@@ -147,6 +147,7 @@ export class InfiniteWorld {
     for (const ch of this.chunks.values()) this._disposeChunkMeshes(ch);
     this.chunks.clear();
     this.pendingDeltas.clear();
+    this.localEdits.clear();
     this.subbedChunks.clear();
     this.dirtyChunks.clear();
     this.seed = seed | 0;
@@ -162,6 +163,21 @@ export class InfiniteWorld {
     this.subbedChunks.clear();
     this.dirtyChunks.clear();
     this.dimension = dim;
+    // Re-apply local singleplayer edits for the target dimension!
+    const prefix = `${dim}:`;
+    for (const [k, bid] of this.localEdits.entries()) {
+      if (!k.startsWith(prefix)) continue;
+      const parts = k.slice(prefix.length).split(',').map(Number);
+      if (parts.length !== 3 || !parts.every(Number.isFinite)) continue;
+      const [x, y, z] = parts;
+      const cx = Math.floor(x / CHUNK_SIZE), cz = Math.floor(z / CHUNK_SIZE);
+      const lx = ((x % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+      const lz = ((z % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+      const key = `${cx},${cz}`;
+      let dm = this.pendingDeltas.get(key);
+      if (!dm) { dm = new Map(); this.pendingDeltas.set(key, dm); }
+      dm.set(`${lx},${y},${lz}`, bid);
+    }
   }
 
   _disposeChunkMeshes(ch) {

@@ -113,6 +113,12 @@ class PocketCraftApp {
     this.effects = new StatusEffectManager();
     this.portalCooldown = 0;
     this.leverStates = new Map();
+    this.openDoors = new Set();
+    this.chests = new Map(); // "dim:x,y,z" -> Array(27)
+    this.activeChestKey = null;
+    this.activeChestPos = null;
+    this.isEnderChestOpen = false;
+    this.enderChest = this._loadEnderChest();
     this.customSpawn = null;
 
     // 36-slot Survival/Creative Inventory (0..8 = Hotbar, 9..35 = Backpack)
@@ -325,7 +331,75 @@ class PocketCraftApp {
     this.ui.renderHotbar();
     this._updateHeldMesh();
     const s = this.inventory[this.selectedSlot];
-    if (s && ITEMS[s.id]) this.ui.showItemToast(ITEMS[s.id].name);
+    if (s && ITEMS[s.id]) this.ui.showItemToast(s.customName || ITEMS[s.id].name);
+  }
+
+  _loadEnderChest() {
+    const empty = new Array(27).fill(null);
+    try {
+      const raw = JSON.parse(localStorage.getItem('pc_ender_chest_' + this.playerName.toLowerCase()) || 'null');
+      if (!Array.isArray(raw)) return empty;
+      for (let i = 0; i < 27; i++) empty[i] = raw[i] && raw[i].id ? raw[i] : null;
+      return empty;
+    } catch { return empty; }
+  }
+
+  _saveEnderChest() {
+    try {
+      localStorage.setItem('pc_ender_chest_' + this.playerName.toLowerCase(), JSON.stringify(this.enderChest));
+    } catch {}
+  }
+
+  _makeInitialChestLoot(bx, by, bz) {
+    const slots = new Array(27).fill(null);
+    // Authentic Starter Bonus Chest at (2, y, 2) in Overworld!
+    if (this.currentBonusChest && this.dimension === 'overworld' && bx === 2 && bz === 2) {
+      const loot = [[16, 4], [19, 8], [121, 8], [101, 1], [105, 1], [130, 4], [132, 3], [63, 4], [5, 4]];
+      loot.forEach(([id, count], i) => { slots[i] = { id, count }; });
+      return slots;
+    }
+    // Check if near generated structure coordinates (chunk center 8,8 -> desert temple / shipwreck)
+    const lx = ((bx % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+    const lz = ((bz % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+    if (this.dimension === 'overworld' && ((lx === 8 && lz === 8 && by > SEA_LEVEL) || (lx === 8 && lz === 6 && by < SEA_LEVEL))) {
+      const seedLoot = [[123, 3], [124, 2], [125, 1], [295, 2], [132, 5], [128, 4], [63, 6]];
+      seedLoot.forEach(([id, count], i) => { slots[i * 2] = { id, count }; });
+    }
+    return slots;
+  }
+
+  getActiveChestSlots() {
+    if (this.isEnderChestOpen) return this.enderChest;
+    if (!this.activeChestKey) return new Array(27).fill(null);
+    if (!this.chests.has(this.activeChestKey)) this.chests.set(this.activeChestKey, new Array(27).fill(null));
+    return this.chests.get(this.activeChestKey);
+  }
+
+  syncActiveChest() {
+    if (this.isEnderChestOpen) {
+      this._saveEnderChest();
+      return;
+    }
+    if (!this.activeChestKey || !this.activeChestPos) return;
+    const slots = this.chests.get(this.activeChestKey) || new Array(27).fill(null);
+    if (this.isMultiplayer) {
+      this.wsSend({
+        type: 'chest_update',
+        dim: this.activeChestPos.dim,
+        x: this.activeChestPos.x,
+        y: this.activeChestPos.y,
+        z: this.activeChestPos.z,
+        slots
+      });
+    } else {
+      this._saveCurrentLocalWorld();
+    }
+  }
+
+  closeActiveChest() {
+    this.activeChestKey = null;
+    this.activeChestPos = null;
+    this.isEnderChestOpen = false;
   }
 
   _updateHeldMesh() {
@@ -469,6 +543,9 @@ class PocketCraftApp {
   startLocalWorld(w) {
     this.isMultiplayer = false;
     this.currentLocalWorld = w;
+    const savedPlayer = w.player;
+    const startDim = (savedPlayer && ['overworld', 'nether', 'end'].includes(savedPlayer.dim)) ? savedPlayer.dim : 'overworld';
+    const defaultSpawn = { x: 0.5, y: Math.max(getSurfaceY(w.seed, w.worldType, 0, 0, startDim), w.worldType === 'flat' ? 4 : SEA_LEVEL) + 2.2, z: 0.5 };
     this._enterWorldCommon({
       name: w.name,
       seed: w.seed,
@@ -479,15 +556,60 @@ class PocketCraftApp {
       bonusChest: w.bonusChest,
       worldTime: w.worldTime || 1800,
       weather: w.weather || 'clear',
-      spawn: { x: 0.5, y: Math.max(getSurfaceY(w.seed, w.worldType, 0, 0), w.worldType === 'flat' ? 4 : SEA_LEVEL) + 2.2, z: 0.5 }
+      spawn: savedPlayer ? { x: savedPlayer.x, y: savedPlayer.y, z: savedPlayer.z } : defaultSpawn,
+      dimension: startDim
     });
-    // Restore local block edits
+    // Restore local block edits safely (supports both "dim:x,y,z" and legacy "x,y,z")
     if (w.edits) {
       for (const [k, bid] of Object.entries(w.edits)) {
-        const [x, y, z] = k.split(',').map(Number);
-        this.world.setBlock(x, y, z, bid, true);
+        let editDim = 'overworld';
+        let coordStr = k;
+        const colonIdx = k.indexOf(':');
+        if (colonIdx !== -1) {
+          editDim = k.slice(0, colonIdx);
+          coordStr = k.slice(colonIdx + 1);
+        }
+        const parts = coordStr.split(',').map(Number);
+        if (parts.length !== 3 || !parts.every(Number.isFinite)) continue;
+        const [x, y, z] = parts;
+        const keyFull = `${editDim}:${x},${y},${z}`;
+        this.world.localEdits.set(keyFull, bid);
+        if (editDim === this.dimension) {
+          this.world.setBlock(x, y, z, bid, false);
+        }
       }
     }
+    // Restore saved chest contents
+    if (w.chests && typeof w.chests === 'object') {
+      for (const [ck, slots] of Object.entries(w.chests)) {
+        if (Array.isArray(slots)) {
+          const clean = new Array(27).fill(null);
+          for (let i = 0; i < 27; i++) clean[i] = slots[i] && slots[i].id ? slots[i] : null;
+          this.chests.set(ck, clean);
+        }
+      }
+    }
+    // Restore saved inventory, armor, vitals & spawnpoint
+    if (Array.isArray(w.inventory) && w.inventory.length === 36) {
+      this.inventory = w.inventory.map((s) => (s && s.id ? { ...s } : null));
+      this.ui.renderHotbar();
+      this._updateHeldMesh();
+    }
+    if (w.armor && typeof w.armor === 'object') {
+      for (const ak of ['head', 'chest', 'legs', 'feet']) {
+        this.armor[ak] = w.armor[ak] && w.armor[ak].id ? { ...w.armor[ak] } : null;
+      }
+    }
+    if (savedPlayer) {
+      this.player.yaw = savedPlayer.yaw || 0;
+      this.player.pitch = savedPlayer.pitch || -0.12;
+      this.player.health = Number.isFinite(savedPlayer.health) ? savedPlayer.health : 20;
+      this.player.hunger = Number.isFinite(savedPlayer.hunger) ? savedPlayer.hunger : 20;
+      this.player.air = Number.isFinite(savedPlayer.air) ? savedPlayer.air : 10;
+      this.player.xp = Number.isFinite(savedPlayer.xp) ? savedPlayer.xp : 0;
+      this.player.level = Number.isFinite(savedPlayer.level) ? savedPlayer.level : 0;
+    }
+    if (w.customSpawn && Number.isFinite(w.customSpawn.x)) this.customSpawn = { ...w.customSpawn };
     this.world.updateStreaming(this.player.x, this.player.z, this.settings.renderDist, 80);
   }
 
@@ -498,15 +620,35 @@ class PocketCraftApp {
     if (idx >= 0) {
       const editsObj = {};
       for (const [k, v] of this.world.localEdits.entries()) editsObj[k] = v;
+      const chestsObj = {};
+      for (const [k, v] of this.chests.entries()) chestsObj[k] = v;
       all[idx].edits = editsObj;
+      all[idx].chests = chestsObj;
+      all[idx].inventory = this.inventory.map((s) => (s ? { ...s } : null));
+      all[idx].armor = { ...this.armor };
+      all[idx].customSpawn = this.customSpawn ? { ...this.customSpawn } : null;
+      all[idx].player = {
+        x: Math.round(this.player.x * 100) / 100,
+        y: Math.round(this.player.y * 100) / 100,
+        z: Math.round(this.player.z * 100) / 100,
+        yaw: Math.round(this.player.yaw * 1000) / 1000,
+        pitch: Math.round(this.player.pitch * 1000) / 1000,
+        dim: this.dimension,
+        health: this.player.health,
+        hunger: this.player.hunger,
+        air: Math.round(this.player.air * 10) / 10,
+        xp: this.player.xp,
+        level: this.player.level
+      };
       all[idx].worldTime = Math.floor(this.sky.worldTime);
       all[idx].weather = this.sky.weather;
       all[idx].gameMode = this.gameMode;
+      this.currentLocalWorld = all[idx];
       saveLocalWorlds(all);
     }
   }
 
-  _enterWorldCommon({ name, seed, gameMode, difficulty, worldType, cheats, bonusChest, worldTime, weather, spawn }) {
+  _enterWorldCommon({ name, seed, gameMode, difficulty, worldType, cheats, bonusChest, worldTime, weather, spawn, dimension = 'overworld' }) {
     this._clearRemotePlayers();
     this.entities.clear();
 
@@ -514,15 +656,21 @@ class PocketCraftApp {
     this.worldName = name;
     this.worldSeed = seed;
     this.worldType = worldType || 'infinite';
-    this.dimension = 'overworld';
+    this.dimension = dimension || 'overworld';
     this.gameMode = gameMode || 'survival';
     this.difficulty = difficulty || 'normal';
     this.cheatsEnabled = cheats !== undefined ? cheats : true;
+    this.currentBonusChest = Boolean(bonusChest);
     this.effects.clear();
     this.portalCooldown = 0;
+    this.leverStates.clear();
+    this.openDoors.clear();
+    this.chests.clear();
+    this.closeActiveChest();
+    this.enderChest = this._loadEnderChest();
     this.customSpawn = null;
 
-    this.world.reset({ seed, worldType: this.worldType, dimension: 'overworld', bonusChest });
+    this.world.reset({ seed, worldType: this.worldType, dimension: this.dimension, bonusChest });
     this.sky.worldTime = worldTime || 1800;
     this.sky.weather = weather || 'clear';
 
@@ -680,9 +828,10 @@ class PocketCraftApp {
       const count = Number.isInteger(Number(parts[parts.length - 1])) && parts.length > 2 ? Math.min(64, Math.max(1, Number(parts.pop()))) : 1;
       const item = findItemByQuery(parts.slice(1).join(' '));
       if (!item) { this.ui.addChatLine({ system: true, text: `Unknown item "${parts.slice(1).join(' ')}"` }); return; }
-      addItemToSlots(this.inventory, item.id, count);
+      const added = addItemToSlots(this.inventory, item.id, count);
+      if (added <= 0) { this.ui.addChatLine({ system: true, text: 'Inventory is full!' }); return; }
       this.ui.renderHotbar(); this._updateHeldMesh();
-      this.ui.addChatLine({ system: true, text: `Gave ${count}x ${item.name}` });
+      this.ui.addChatLine({ system: true, text: `Gave ${added}x ${item.name}` });
     } else if (cmd === 'summon') {
       const mType = (parts[1] || '').toLowerCase();
       const spawned = this.entities.spawnMob(mType, this.player.x + 2, this.player.y + 1, this.player.z + 2);
@@ -797,13 +946,27 @@ class PocketCraftApp {
       }
       case 'block_update': {
         if (!this.inWorld) break;
+        if (msg.dim && msg.dim !== this.dimension) break;
         const prev = this.world.getBlock(msg.x, msg.y, msg.z);
         this.world.setBlock(msg.x, msg.y, msg.z, msg.blockId, false);
+        if (msg.blockId === 0) {
+          this.chests.delete(`${this.dimension}:${msg.x},${msg.y},${msg.z}`);
+          this.openDoors.delete(`${this.dimension}:${msg.x},${msg.y},${msg.z}`);
+        }
         if (msg.blockId === 0 && prev !== 0) {
           this._spawnBreakBurst(msg.x, msg.y, msg.z, prev);
           if (msg.by === this.selfId) sound.playBlock(ITEMS[prev]?.sound || 'stone', true);
         } else if (msg.blockId !== 0 && msg.by === this.selfId) {
           sound.playBlock(ITEMS[msg.blockId]?.sound || 'stone', false);
+        }
+        break;
+      }
+      case 'chest_data': {
+        if (!this.inWorld || !Array.isArray(msg.slots)) break;
+        const ck = `${msg.dim || this.dimension}:${msg.x},${msg.y},${msg.z}`;
+        this.chests.set(ck, msg.slots.map((s) => (s && s.id ? s : null)));
+        if (this.activeChestKey === ck && !this.isEnderChestOpen && !document.getElementById('inv-modal').classList.contains('hidden')) {
+          this.ui.renderInventoryModal();
         }
         break;
       }
@@ -862,7 +1025,7 @@ class PocketCraftApp {
     let hex = 0xaaaaaa;
     if (it?.isBlock) {
       const t = it.faces.side;
-      const d = actx.getImageData((t % ATLAS_COLS) * TILE_PX + 8, Math.floor(t / ATLAS_COLS) * TILE_PX + 8, 1, 1).data;
+      const d = actx.getImageData((t % ATLAS_COLS) * TILE_PX + 16, Math.floor(t / ATLAS_COLS) * TILE_PX + 16, 1, 1).data;
       if (d[3] > 20) hex = (d[0] << 16) | (d[1] << 8) | d[2];
     }
     for (let i = 0; i < this.particles.length; i++) {
@@ -880,9 +1043,21 @@ class PocketCraftApp {
     const oldId = this.world.getBlock(bx, by, bz);
     if (oldId === 0) return;
     const def = ITEMS[oldId];
+    const bkey = `${this.dimension}:${bx},${by},${bz}`;
+
+    // Drop any stored Chest contents before removing the chest
+    if (oldId === 29 && this.chests.has(bkey)) {
+      const slots = this.chests.get(bkey);
+      if (this.gameMode === 'survival' && Array.isArray(slots)) {
+        slots.forEach((s) => { if (s && s.id && s.count > 0) this.entities.spawnDrop(s.id, s.count, bx + 0.5, by + 0.4, bz + 0.5); });
+      }
+      this.chests.delete(bkey);
+      if (this.activeChestKey === bkey) this.closeActiveChest();
+    }
+    this.openDoors.delete(bkey);
 
     if (this.isMultiplayer) {
-      this.wsSend({ type: 'block_set', x: bx, y: by, z: bz, blockId: 0 });
+      this.wsSend({ type: 'block_set', dim: this.dimension, x: bx, y: by, z: bz, blockId: 0 });
     } else {
       this.world.setBlock(bx, by, bz, 0, true);
       this._spawnBreakBurst(bx, by, bz, oldId);
@@ -962,8 +1137,8 @@ class PocketCraftApp {
     const slot = this.inventory[this.selectedSlot];
     const item = slot ? ITEMS[slot.id] : null;
 
-    // 2. Check interactive block (Crafting, Furnace, Brewing, Enchanting, Bed, Lever, Lamp, Beacon, Jukebox, Door)
-    if (this.targetHit.hit && !this.player.sneaking) {
+    // 2. Check interactive block (Crafting, Furnace, Chest, Ender Chest, Anvil, Brewing, Enchanting, Door, Bed, Lever, Lamp, Beacon, Jukebox)
+    if (this.targetHit.hit && (!this.player.sneaking || !item?.isBlock)) {
       const { bx, by, bz } = this.targetHit;
       const hitId = this.world.getBlock(bx, by, bz);
       const hitBlock = ITEMS[hitId];
@@ -971,6 +1146,41 @@ class PocketCraftApp {
       if (hitBlock?.interactive === 'furnace') { this.ui.openInventory('furnace'); return; }
       if (hitBlock?.interactive === 'brewing') { this.ui.openInventory('brewing'); return; }
       if (hitBlock?.interactive === 'enchant') { this.ui.openInventory('enchant'); return; }
+      if (hitBlock?.interactive === 'anvil') { this.ui.openInventory('anvil'); return; }
+      if (hitBlock?.interactive === 'chest') {
+        const ck = `${this.dimension}:${bx},${by},${bz}`;
+        this.isEnderChestOpen = false;
+        this.activeChestKey = ck;
+        this.activeChestPos = { dim: this.dimension, x: bx, y: by, z: bz };
+        if (!this.chests.has(ck)) {
+          const initSlots = this._makeInitialChestLoot(bx, by, bz);
+          this.chests.set(ck, initSlots);
+          if (this.isMultiplayer) this.wsSend({ type: 'chest_open', dim: this.dimension, x: bx, y: by, z: bz, initSlots });
+        } else if (this.isMultiplayer) {
+          this.wsSend({ type: 'chest_open', dim: this.dimension, x: bx, y: by, z: bz });
+        }
+        sound.playBlock('wood', false);
+        this.ui.openInventory('chest');
+        return;
+      }
+      if (hitBlock?.interactive === 'ender_chest') {
+        this.isEnderChestOpen = true;
+        this.activeChestKey = 'ender';
+        this.activeChestPos = null;
+        this.enderChest = this._loadEnderChest();
+        sound.playBlock('stone', false);
+        this.ui.openInventory('ender_chest');
+        return;
+      }
+      if (hitBlock?.interactive === 'door') {
+        const dk = `${this.dimension}:${bx},${by},${bz}`;
+        const nowOpen = !this.openDoors.has(dk);
+        if (nowOpen) this.openDoors.add(dk);
+        else this.openDoors.delete(dk);
+        sound.playBlock('wood', !nowOpen);
+        this.ui.showItemToast(nowOpen ? 'Door Opened' : 'Door Closed');
+        return;
+      }
       if (hitBlock?.interactive === 'bed') {
         this.customSpawn = { x: bx + 0.5, y: by + 1.2, z: bz + 0.5 };
         if (this.isMultiplayer) this.wsSend({ type: 'chat', text: '/spawnpoint' });
@@ -1378,7 +1588,9 @@ class PocketCraftApp {
   // -------------------------------------------------------------------------
   _isSolid(x, y, z) {
     const id = this.world.getBlock(x, y, z);
-    return id !== 0 && Boolean(ITEMS[id]?.solid);
+    if (id === 0) return false;
+    if (id === 167 && this.openDoors.has(`${this.dimension}:${x},${y},${z}`)) return false;
+    return Boolean(ITEMS[id]?.solid);
   }
 
   _topY(x, y, z) {
@@ -1592,11 +1804,16 @@ class PocketCraftApp {
       }
     }
 
-    // Survival vitals (Lava, Magma, Drowning, Hunger & Regeneration)
+    // Survival vitals (Lava, Magma Block, Drowning, Hunger & Regeneration)
     if (this.gameMode === 'survival') {
       if (p.inLava && p.lavaCd <= 0 && !this.effects.has('fire_resistance')) {
         p.lavaCd = 0.65;
         this._damagePlayer(4, 0, 0, 'You tried to swim in lava.');
+      }
+      const standingOn = this.world.getBlock(Math.floor(p.x), Math.floor(p.y - 0.15), Math.floor(p.z));
+      if (standingOn === 100 && p.onGround && !sneak && p.lavaCd <= 0 && !this.effects.has('fire_resistance')) {
+        p.lavaCd = 0.75;
+        this._damagePlayer(1, 0, 0, 'The floor was lava.');
       }
       if (headB === 12 && !this.effects.has('water_breathing') && !this.effects.has('conduit_power')) {
         p.air = Math.max(0, p.air - dt * 0.85);
@@ -1775,7 +1992,8 @@ class PocketCraftApp {
     this._voxelRaycast();
     this._stepMining(dt);
 
-    // Block Selection Wireframe
+    // Block Selection Wireframe + Contextual USE Button Label
+    const placeLbl = document.querySelector('#btn-place span');
     if (this.targetHit.hit) {
       this.selectBox.visible = true;
       const hi = ITEMS[this.world.getBlock(this.targetHit.bx, this.targetHit.by, this.targetHit.bz)];
@@ -1786,8 +2004,30 @@ class PocketCraftApp {
         this.selectBox.scale.set(1, 1, 1);
         this.selectBox.position.set(this.targetHit.bx + 0.5, this.targetHit.by + 0.5, this.targetHit.bz + 0.5);
       }
+      if (placeLbl) {
+        const held = this.inventory[this.selectedSlot];
+        const hDef = held ? ITEMS[held.id] : null;
+        const inter = hi?.interactive;
+        placeLbl.textContent =
+          (inter && (!this.player.sneaking || !hDef?.isBlock)) ? (
+            inter === 'crafting' ? 'CRAFT' :
+            inter === 'furnace' ? 'SMELT' :
+            inter === 'chest' || inter === 'ender_chest' ? 'OPEN' :
+            inter === 'brewing' ? 'BREW' :
+            inter === 'enchant' ? 'ENCH' :
+            inter === 'anvil' ? 'ANVIL' :
+            inter === 'bed' ? 'SLEEP' :
+            inter === 'door' ? 'DOOR' :
+            inter === 'lever' || inter === 'lamp' ? 'FLIP' : 'USE'
+          ) : (hDef?.food > 0 || hDef?.potion) ? 'EAT' : hDef?.isBlock ? 'PLACE' : 'USE';
+      }
     } else {
       this.selectBox.visible = false;
+      if (placeLbl) {
+        const held = this.inventory[this.selectedSlot];
+        const hDef = held ? ITEMS[held.id] : null;
+        placeLbl.textContent = (hDef?.food > 0 || hDef?.potion) ? 'EAT' : 'USE';
+      }
     }
 
     // Update Mobs, Bosses, Projectiles & Drops

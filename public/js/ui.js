@@ -1,6 +1,6 @@
 import { ITEMS, ITEM_LIST, getItemIconCanvas } from './blocks.js';
 import { HUD_ICONS, steveFaceTex, drawTileSlice, T } from './textures.js';
-import { countInventoryItems, canCraftRecipe, getAvailableRecipes, consumeIngredients, addItemToSlots } from './crafting.js';
+import { countInventoryItems, canCraftRecipe, getAvailableRecipes, consumeIngredients, addItemToSlots, canFitItemAfterConsume, getIngredientLabel } from './crafting.js';
 import { ENCHANTMENTS, applyEnchantToSlot, VILLAGER_TRADES } from './systems.js';
 import { sound } from './audio.js';
 
@@ -461,13 +461,14 @@ export class MCPEUI {
       const s = this.app.inventory[i];
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'hotbar-slot' + (i === this.app.selectedSlot ? ' selected' : '');
+      btn.className = 'hotbar-slot' + (i === this.app.selectedSlot ? ' selected' : '') + (s?.enchants ? ' enchanted' : '');
       if (s && s.id && s.count > 0) {
         const ic = getItemIconCanvas(s.id);
         const clone = document.createElement('canvas');
         clone.width = 32; clone.height = 32;
         clone.getContext('2d').drawImage(ic, 0, 0);
         btn.appendChild(clone);
+        btn.title = s.customName || ITEMS[s.id]?.name || '';
         if (this.app.gameMode === 'survival' && s.count > 1) {
           const cnt = document.createElement('span');
           cnt.className = 'slot-count';
@@ -605,6 +606,10 @@ export class MCPEUI {
 
   closeInventory() {
     this.pickedSlot = null;
+    if (this.invMode === 'chest' || this.invMode === 'ender_chest') {
+      this.app.syncActiveChest();
+      this.app.closeActiveChest();
+    }
     sound.playClick();
     document.getElementById('inv-modal').classList.add('hidden');
     this.renderHotbar();
@@ -613,6 +618,7 @@ export class MCPEUI {
   renderInventoryModal() {
     const isCreative = this.app.gameMode === 'creative' && this.invMode === 'inventory';
     document.getElementById('inv-survival-view').classList.toggle('hidden', isCreative);
+    document.getElementById('inv-survival-view').classList.toggle('wide-panel', this.invMode === 'chest' || this.invMode === 'ender_chest');
     document.getElementById('inv-creative-view').classList.toggle('hidden', !isCreative);
     document.getElementById('btn-inv-split').classList.toggle('hidden', isCreative);
     document.getElementById('btn-inv-drop').classList.toggle('hidden', isCreative);
@@ -620,6 +626,9 @@ export class MCPEUI {
       isCreative ? 'Creative Inventory (Bedrock 1.8.0)' :
       this.invMode === 'table' ? 'Crafting Table (3x3)' :
       this.invMode === 'furnace' ? 'Furnace Smelting' :
+      this.invMode === 'chest' ? 'Chest Storage (27 Slots)' :
+      this.invMode === 'ender_chest' ? 'Ender Chest (Personal)' :
+      this.invMode === 'anvil' ? 'Anvil — Rename & Repair' :
       this.invMode === 'brewing' ? 'Brewing Stand (Potions)' :
       this.invMode === 'enchant' ? 'Enchanting Table' :
       this.invMode === 'trade' ? 'Villager Trading' : 'Survival Inventory & Crafting';
@@ -660,14 +669,164 @@ export class MCPEUI {
     hbGrid.innerHTML = '';
     for (let i = 0; i < 9; i++) hbGrid.appendChild(this._makeInvSlotEl(i));
 
-    // Right Panel: Enchanting Table, Villager Trading, Brewing Stand, Furnace, or Crafting
+    // Right Panel: Chest, Ender Chest, Anvil, Enchanting Table, Villager Trading, Brewing Stand, Furnace, or Crafting
     const craftPanel = document.getElementById('inv-craft-panel');
     const counts = countInventoryItems(this.app.inventory);
+
+    if (this.invMode === 'chest' || this.invMode === 'ender_chest') {
+      const chestSlots = this.app.getActiveChestSlots();
+      const hdr = document.createElement('div');
+      hdr.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;';
+      hdr.innerHTML = `<span style="font-size:12px; font-weight:900; color:#1c1c1c;">${this.invMode === 'ender_chest' ? 'ENDER CHEST' : 'CHEST'} (Tap to swap/move)</span>`;
+      const btnBar = document.createElement('div');
+      btnBar.style.cssText = 'display:flex; gap:4px;';
+      const storeBtn = document.createElement('button');
+      storeBtn.type = 'button'; storeBtn.className = 'mc-btn dark';
+      storeBtn.style.cssText = 'padding:5px 10px; font-size:11px; line-height:1.1; text-shadow:1px 1px 0 #1e1e1e; white-space:nowrap;';
+      storeBtn.textContent = 'Store All';
+      storeBtn.addEventListener('click', () => {
+        sound.playClick();
+        let moved = 0;
+        for (let i = 9; i < 36; i++) {
+          const s = this.app.inventory[i];
+          if (!s) continue;
+          const added = addItemToSlots(chestSlots, s.id, s.count, s);
+          if (added > 0) {
+            moved += added;
+            s.count -= added;
+            if (s.count <= 0) this.app.inventory[i] = null;
+          }
+        }
+        if (moved > 0) { this.app.syncActiveChest(); sound.playPickup(); }
+        this.renderInventoryModal(); this.renderHotbar();
+      });
+      const takeBtn = document.createElement('button');
+      takeBtn.type = 'button'; takeBtn.className = 'mc-btn green';
+      takeBtn.style.cssText = 'padding:5px 10px; font-size:11px; line-height:1.1; text-shadow:1px 1px 0 #16330c; white-space:nowrap;';
+      takeBtn.textContent = 'Take All';
+      takeBtn.addEventListener('click', () => {
+        sound.playClick();
+        let moved = 0;
+        for (let i = 0; i < 27; i++) {
+          const s = chestSlots[i];
+          if (!s) continue;
+          const added = addItemToSlots(this.app.inventory, s.id, s.count, s);
+          if (added > 0) {
+            moved += added;
+            s.count -= added;
+            if (s.count <= 0) chestSlots[i] = null;
+          }
+        }
+        if (moved > 0) { this.app.syncActiveChest(); sound.playPickup(); }
+        this.renderInventoryModal(); this.renderHotbar();
+      });
+      btnBar.append(storeBtn, takeBtn);
+      hdr.appendChild(btnBar);
+      craftPanel.innerHTML = '';
+      craftPanel.appendChild(hdr);
+
+      const grid = document.createElement('div');
+      grid.className = 'chest-slot-grid';
+      for (let i = 0; i < 27; i++) {
+        const slot = document.createElement('div');
+        const s = chestSlots[i];
+        slot.className = 'inv-slot' + (this.pickedSlot?.group === 'chest' && this.pickedSlot.idx === i ? ' picked' : '') + (s?.enchants ? ' enchanted' : '');
+        if (s && s.id && s.count > 0) {
+          const clone = document.createElement('canvas');
+          clone.width = 32; clone.height = 32;
+          clone.getContext('2d').drawImage(getItemIconCanvas(s.id), 0, 0);
+          slot.appendChild(clone);
+          const enchTxt = s.enchants ? ' [' + Object.entries(s.enchants).map(([k, v]) => `${k} ${v}`).join(', ') + ']' : '';
+          slot.title = (s.customName || ITEMS[s.id]?.name || '') + enchTxt;
+          if (s.count > 1) {
+            const cnt = document.createElement('span');
+            cnt.className = 'slot-count';
+            cnt.textContent = String(s.count);
+            slot.appendChild(cnt);
+          }
+        }
+        slot.addEventListener('click', () => this._onChestSlotTap(i));
+        grid.appendChild(slot);
+      }
+      craftPanel.appendChild(grid);
+      const tip = document.createElement('div');
+      tip.style.cssText = 'font-size:10px; color:#2b2b2b; line-height:1.35;';
+      tip.textContent = this.invMode === 'ender_chest'
+        ? 'Items inside your Ender Chest are private and follow you across worlds & dimensions.'
+        : 'Chest contents save automatically and sync live with other players in multiplayer.';
+      craftPanel.appendChild(tip);
+      return;
+    }
+
+    if (this.invMode === 'anvil') {
+      const held = this.app.inventory[this.app.selectedSlot];
+      const hDef = held ? ITEMS[held.id] : null;
+      craftPanel.innerHTML = `<div style="font-size:12px; font-weight:900; color:#1c1c1c;">ANVIL: ${hDef ? (held.customName || hDef.name) : 'Hold an item in hotbar'} (XP Lvl: ${this.app.player.level})</div>`;
+      if (!held || !hDef) {
+        const msg = document.createElement('div');
+        msg.style.cssText = 'font-size:12px; color:#333; padding:8px 0;';
+        msg.textContent = 'Select any tool, weapon, armor, or item on your hotbar, then reopen the Anvil to rename or upgrade it.';
+        craftPanel.appendChild(msg);
+        return;
+      }
+      const renameRow = document.createElement('div');
+      renameRow.style.cssText = 'display:flex; gap:6px; align-items:center;';
+      const nameInp = document.createElement('input');
+      nameInp.className = 'mc-input';
+      nameInp.maxLength = 24;
+      nameInp.value = held.customName || hDef.name;
+      nameInp.placeholder = 'Custom item name';
+      const renBtn = document.createElement('button');
+      renBtn.type = 'button'; renBtn.className = 'mc-btn green';
+      renBtn.style.cssText = 'padding:7px 10px; font-size:11px; white-space:nowrap;';
+      renBtn.textContent = this.app.gameMode === 'creative' ? 'Rename' : 'Rename (1 Lvl)';
+      renBtn.addEventListener('click', () => {
+        const nextName = nameInp.value.trim().slice(0, 24);
+        if (!nextName) return;
+        if (this.app.gameMode !== 'creative' && this.app.player.level < 1) {
+          this.showToast('Need 1 XP level to rename!'); return;
+        }
+        if (this.app.gameMode !== 'creative') this.app.player.level -= 1;
+        held.customName = nextName;
+        sound.playPickup();
+        this.showToast(`Renamed to "${nextName}"!`);
+        this.renderInventoryModal(); this.renderHotbar();
+      });
+      renameRow.append(nameInp, renBtn);
+      craftPanel.appendChild(renameRow);
+
+      // Upgrade existing enchantments or add Unbreaking
+      const upgradeTitle = document.createElement('div');
+      upgradeTitle.style.cssText = 'font-size:11px; font-weight:900; color:#1c1c1c; margin-top:6px;';
+      upgradeTitle.textContent = 'UPGRADE ENCHANTMENTS';
+      craftPanel.appendChild(upgradeTitle);
+      const enchList = ENCHANTMENTS.filter((e) => (held.enchants && held.enchants[e.id]) || e.id === 'unbreaking' || e.id === 'mending');
+      enchList.forEach((enc) => {
+        const cur = (held.enchants && held.enchants[enc.id]) || 0;
+        const maxed = cur >= enc.max;
+        const cost = enc.cost + cur;
+        const ok = !maxed && (this.app.gameMode === 'creative' || this.app.player.level >= cost);
+        const row = document.createElement('div');
+        row.className = 'recipe-row ' + (ok ? 'can-craft' : 'locked');
+        row.innerHTML = `<div style="flex:1;"><div style="font-size:12px; font-weight:900;">${enc.name} ${cur > 0 ? `${cur} → ` : ''}${maxed ? 'MAX' : cur + 1}</div><div style="font-size:10px; color:#333;">${maxed ? 'Max level reached' : `Cost: ${cost} XP Levels`}</div></div>`;
+        if (ok) {
+          row.addEventListener('click', () => {
+            if (this.app.gameMode !== 'creative') this.app.player.level -= cost;
+            applyEnchantToSlot(held, enc.id, cur + 1);
+            sound.playPickup();
+            this.showToast(`Upgraded ${enc.name} to level ${cur + 1}!`);
+            this.renderInventoryModal(); this.renderHotbar();
+          });
+        }
+        craftPanel.appendChild(row);
+      });
+      return;
+    }
 
     if (this.invMode === 'enchant') {
       const held = this.app.inventory[this.app.selectedSlot];
       const hDef = held ? ITEMS[held.id] : null;
-      craftPanel.innerHTML = `<div style="font-size:12px; font-weight:900; color:#1c1c1c;">ENCHANT: ${hDef ? hDef.name : 'Hold a Tool/Weapon/Armor'} (XP Lvl: ${this.app.player.level})</div>`;
+      craftPanel.innerHTML = `<div style="font-size:12px; font-weight:900; color:#1c1c1c;">ENCHANT: ${hDef ? (held.customName || hDef.name) : 'Hold a Tool/Weapon/Armor'} (XP Lvl: ${this.app.player.level})</div>`;
       if (held && hDef) {
         ENCHANTMENTS.forEach((enc) => {
           const canAfford = this.app.gameMode === 'creative' || this.app.player.level >= enc.cost;
@@ -681,7 +840,7 @@ export class MCPEUI {
               applyEnchantToSlot(held, enc.id, Math.min(enc.max, cur + 1));
               sound.playPickup();
               this.showToast(`Enchanted ${hDef.name} with ${enc.name}!`);
-              this.renderInventoryModal();
+              this.renderInventoryModal(); this.renderHotbar();
             });
           }
           craftPanel.appendChild(row);
@@ -703,6 +862,9 @@ export class MCPEUI {
         row.append(clone, txt);
         if (ok) {
           row.addEventListener('click', () => {
+            if (!canFitItemAfterConsume(this.app.inventory, tr.sell[0], tr.sell[1], [tr.buy])) {
+              this.showToast('Inventory is full!'); return;
+            }
             consumeIngredients(this.app.inventory, [tr.buy]);
             addItemToSlots(this.app.inventory, tr.sell[0], tr.sell[1]);
             sound.playPickup();
@@ -734,13 +896,16 @@ export class MCPEUI {
       const clone = document.createElement('canvas');
       clone.width = 32; clone.height = 32;
       clone.getContext('2d').drawImage(getItemIconCanvas(rec.out), 0, 0);
-      const reqStr = rec.req.map(([id, n]) => `${n}x ${ITEMS[id]?.name || id}`).join(' + ');
+      const reqStr = rec.req.map(([id, n]) => `${n}x ${getIngredientLabel(id)}`).join(' + ');
       const txt = document.createElement('div');
       txt.style.flex = '1';
       txt.innerHTML = `<div style="font-size:12px; font-weight:900;">${outItem.name} ${rec.count > 1 ? `x${rec.count}` : ''}</div><div style="font-size:10px; color:#333;">${reqStr}</div>`;
       row.append(clone, txt);
       if (ok) {
         row.addEventListener('click', () => {
+          if (!canFitItemAfterConsume(this.app.inventory, rec.out, rec.count, rec.req)) {
+            this.showToast('Inventory is full!'); return;
+          }
           consumeIngredients(this.app.inventory, rec.req);
           addItemToSlots(this.app.inventory, rec.out, rec.count);
           sound.playPickup();
@@ -754,14 +919,15 @@ export class MCPEUI {
 
   _makeInvSlotEl(idx) {
     const slot = document.createElement('div');
-    slot.className = 'inv-slot' + (this.pickedSlot?.group === 'inv' && this.pickedSlot.idx === idx ? ' picked' : '');
     const s = this.app.inventory[idx];
+    slot.className = 'inv-slot' + (this.pickedSlot?.group === 'inv' && this.pickedSlot.idx === idx ? ' picked' : '') + (s?.enchants ? ' enchanted' : '');
     if (s && s.id && s.count > 0) {
       const clone = document.createElement('canvas');
       clone.width = 32; clone.height = 32;
       clone.getContext('2d').drawImage(getItemIconCanvas(s.id), 0, 0);
       slot.appendChild(clone);
-      slot.title = ITEMS[s.id]?.name || '';
+      const enchTxt = s.enchants ? ' [' + Object.entries(s.enchants).map(([k, v]) => `${k} ${v}`).join(', ') + ']' : '';
+      slot.title = (s.customName || ITEMS[s.id]?.name || '') + enchTxt;
       if (s.count > 1) {
         const cnt = document.createElement('span');
         cnt.className = 'slot-count';
@@ -771,6 +937,43 @@ export class MCPEUI {
     }
     slot.addEventListener('click', () => this._onInvSlotTap(idx));
     return slot;
+  }
+
+  _onChestSlotTap(idx) {
+    const chestSlots = this.app.getActiveChestSlots();
+    sound.playClick();
+    if (!this.pickedSlot) {
+      if (chestSlots[idx]) this.pickedSlot = { group: 'chest', idx };
+      this.renderInventoryModal();
+      return;
+    }
+    const { group, idx: from } = this.pickedSlot;
+    if (group === 'chest') {
+      if (from === idx) { this.pickedSlot = null; this.renderInventoryModal(); return; }
+      const a = chestSlots[from], b = chestSlots[idx];
+      if (a && b && a.id === b.id && !a.enchants && !b.enchants && !a.customName && !b.customName) {
+        const max = ITEMS[a.id]?.stackSize || 64;
+        const move = Math.min(max - b.count, a.count);
+        b.count += move; a.count -= move;
+        if (a.count <= 0) chestSlots[from] = null;
+      } else {
+        chestSlots[idx] = a; chestSlots[from] = b;
+      }
+    } else if (group === 'inv') {
+      const a = this.app.inventory[from], b = chestSlots[idx];
+      if (a && b && a.id === b.id && !a.enchants && !b.enchants && !a.customName && !b.customName) {
+        const max = ITEMS[a.id]?.stackSize || 64;
+        const move = Math.min(max - b.count, a.count);
+        b.count += move; a.count -= move;
+        if (a.count <= 0) this.app.inventory[from] = null;
+      } else {
+        chestSlots[idx] = a; this.app.inventory[from] = b;
+      }
+    }
+    this.pickedSlot = null;
+    this.app.syncActiveChest();
+    this.renderInventoryModal();
+    this.renderHotbar();
   }
 
   _onInvSlotTap(idx) {
@@ -785,7 +988,7 @@ export class MCPEUI {
       if (from === idx) { this.pickedSlot = null; this.renderInventoryModal(); return; }
       const a = this.app.inventory[from];
       const b = this.app.inventory[idx];
-      if (a && b && a.id === b.id) {
+      if (a && b && a.id === b.id && !a.enchants && !b.enchants && !a.customName && !b.customName) {
         const max = ITEMS[a.id]?.stackSize || 64;
         const move = Math.min(max - b.count, a.count);
         b.count += move; a.count -= move;
@@ -794,6 +997,20 @@ export class MCPEUI {
         this.app.inventory[idx] = a;
         this.app.inventory[from] = b;
       }
+    } else if (this.pickedSlot.group === 'chest') {
+      const chestSlots = this.app.getActiveChestSlots();
+      const from = this.pickedSlot.idx;
+      const a = chestSlots[from], b = this.app.inventory[idx];
+      if (a && b && a.id === b.id && !a.enchants && !b.enchants && !a.customName && !b.customName) {
+        const max = ITEMS[a.id]?.stackSize || 64;
+        const move = Math.min(max - b.count, a.count);
+        b.count += move; a.count -= move;
+        if (a.count <= 0) chestSlots[from] = null;
+      } else {
+        this.app.inventory[idx] = a;
+        chestSlots[from] = b;
+      }
+      this.app.syncActiveChest();
     } else if (this.pickedSlot.group === 'armor') {
       const ak = this.pickedSlot.idx;
       const cur = this.app.armor[ak];
@@ -814,7 +1031,7 @@ export class MCPEUI {
       const def = itemObj ? ITEMS[itemObj.id] : null;
       if (def && def.armorSlot === ak) {
         const prev = this.app.armor[ak];
-        this.app.armor[ak] = { id: itemObj.id, count: 1 };
+        this.app.armor[ak] = { ...itemObj, count: 1 };
         this.app.inventory[this.pickedSlot.idx] = prev || null;
         this.pickedSlot = null;
         this.renderInventoryModal();

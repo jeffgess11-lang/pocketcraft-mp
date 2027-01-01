@@ -167,6 +167,7 @@ function createRoom({
     weatherTicks: 6000 + Math.floor(Math.random() * 8000),
     players: new Map(),
     chunkDeltas: new Map(), // "dim:cx,cz" -> Map<"lx,y,lz", blockId>
+    chests: new Map(),      // "dim:x,y,z" -> Array(27) of {id,count,enchants?,customName?}|null
     cleanupTimer: null,
     createdAt: Date.now()
   };
@@ -217,11 +218,37 @@ function scheduleRoomCleanup(room) {
   }
 }
 
+function sanitizeChestSlots(raw) {
+  const out = new Array(27).fill(null);
+  if (!Array.isArray(raw)) return out;
+  for (let i = 0; i < 27; i++) {
+    const s = raw[i];
+    if (!s || typeof s !== 'object') continue;
+    const id = s.id | 0;
+    const count = clamp(s.count | 0, 1, 64);
+    if (id <= 0 || id > 400) continue;
+    const clean = { id, count };
+    if (s.enchants && typeof s.enchants === 'object') {
+      const eClean = {};
+      for (const [k, v] of Object.entries(s.enchants)) {
+        if (/^[a-z_]{2,24}$/.test(k) && Number.isFinite(Number(v))) eClean[k] = clamp(parseInt(v, 10), 1, 5);
+      }
+      if (Object.keys(eClean).length > 0) clean.enchants = eClean;
+    }
+    if (typeof s.customName === 'string' && s.customName.trim()) {
+      clean.customName = s.customName.replace(/[\r\n\t<>]+/g, '').trim().slice(0, 28);
+    }
+    out[i] = clean;
+  }
+  return out;
+}
+
 function setRoomBlock(room, dim, x, y, z, blockId) {
   const { key, lx, lz } = chunkKeyOf(dim, x, z);
   let map = room.chunkDeltas.get(key);
   if (!map) { map = new Map(); room.chunkDeltas.set(key, map); }
   map.set(`${lx},${y},${lz}`, blockId);
+  if (blockId === 0) room.chests.delete(`${dim}:${x},${y},${z}`);
 }
 
 function getChunkDeltasPayload(room, dim, chunkList) {
@@ -407,7 +434,6 @@ function handleChat(client, msg) {
       const sp = getRoomSpawn(room, targetDim);
       player.x = sp.x; player.y = sp.y; player.z = sp.z;
       safeSend(client.ws, { type: 'teleport', x: sp.x, y: sp.y, z: sp.z, dim: targetDim });
-      safeSend(client.ws, { type: 'chat', system: true, text: `Travelled to ${targetDim}.` });
       return;
     }
 
@@ -609,6 +635,37 @@ wss.on('connection', (ws) => {
         break;
       }
       case 'block_set': handleBlockSet(client, msg); break;
+      case 'chest_open': {
+        if (!client.roomId) return;
+        const room = rooms.get(client.roomId);
+        const p = room && room.players.get(client.id);
+        if (!p) return;
+        const { x, y, z } = msg;
+        const dim = VALID_DIMS.has(msg.dim) ? msg.dim : p.dim;
+        if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z)) return;
+        const ck = `${dim}:${x},${y},${z}`;
+        if (!room.chests.has(ck) && Array.isArray(msg.initSlots)) {
+          room.chests.set(ck, sanitizeChestSlots(msg.initSlots));
+        }
+        const slots = room.chests.get(ck) || new Array(27).fill(null);
+        safeSend(ws, { type: 'chest_data', dim, x, y, z, slots });
+        break;
+      }
+      case 'chest_update': {
+        if (!client.roomId) return;
+        const room = rooms.get(client.roomId);
+        const p = room && room.players.get(client.id);
+        if (!p) return;
+        const { x, y, z } = msg;
+        const dim = VALID_DIMS.has(msg.dim) ? msg.dim : p.dim;
+        if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z)) return;
+        const dx = (x + 0.5) - p.x, dy = (y + 0.5) - (p.y + 1.55), dz = (z + 0.5) - p.z;
+        if (dx * dx + dy * dy + dz * dz > (MAX_REACH + 2) * (MAX_REACH + 2)) return;
+        const slots = sanitizeChestSlots(msg.slots);
+        room.chests.set(`${dim}:${x},${y},${z}`, slots);
+        broadcastToRoom(room, { type: 'chest_data', dim, x, y, z, slots, by: client.id }, client.id, dim);
+        break;
+      }
       case 'chat': handleChat(client, msg); break;
     }
   });

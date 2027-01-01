@@ -165,7 +165,7 @@ regBlock(97, 'Soul Sand',        'nature', T.soul_sand, { hardness: 0.5, toolTyp
 regBlock(98, 'End Stone',        'nature', T.end_stone, { hardness: 3.0, toolType: 'pickaxe', minTier: 1 });
 regBlock(99, 'End Stone Bricks', 'construction', T.end_stone_bricks, { hardness: 3.0, toolType: 'pickaxe', minTier: 1 });
 regBlock(100,'Magma Block',      'nature', T.magma, { light: 6, hardness: 0.6, toolType: 'pickaxe', minTier: 1 });
-regBlock(150,'Nether Quartz Ore','nature', T.nether_quartz_ore, { hardness: 3.0, toolType: 'pickaxe', minTier: 1, dropId: 215 });
+regBlock(150,'Nether Quartz Ore','nature', T.nether_quartz_ore, { hardness: 3.0, toolType: 'pickaxe', minTier: 1, dropId: 298 });
 regBlock(151,'Quartz Block',     'construction', T.quartz_block, { hardness: 0.8, toolType: 'pickaxe', minTier: 1 });
 regBlock(152,'Coal Block',       'construction', T.coal_block, { hardness: 4.0, toolType: 'pickaxe', minTier: 1 });
 regBlock(153,'Redstone Block',   'items', T.redstone_block, { hardness: 4.0, toolType: 'pickaxe', minTier: 1, light: 4 });
@@ -216,7 +216,7 @@ regBlock(189,'Enchanting Table', 'items', { top: T.enchant_top, side: T.enchant_
 regBlock(190,'Brewing Stand',    'items', T.brewing_stand, { shape: 'cross', transparent: true, solid: false, hardness: 0.5, toolType: 'pickaxe', minTier: 1, interactive: 'brewing' });
 regBlock(191,'Anvil',            'items', T.anvil, { hardness: 5.0, toolType: 'pickaxe', minTier: 1, interactive: 'anvil' });
 regBlock(192,'Beacon',           'items', T.beacon, { light: 15, transparent: true, hardness: 3.0, sound: 'glass', interactive: 'beacon' });
-regBlock(193,'Ender Chest',      'items', T.ender_chest, { hardness: 6.0, toolType: 'pickaxe', minTier: 1, light: 7 });
+regBlock(193,'Ender Chest',      'items', T.ender_chest, { hardness: 6.0, toolType: 'pickaxe', minTier: 1, light: 7, interactive: 'ender_chest' });
 regBlock(194,'Jukebox',          'items', { top: T.jukebox_top, side: T.planks, bottom: T.planks }, { hardness: 2.0, toolType: 'axe', sound: 'wood', interactive: 'jukebox' });
 regBlock(195,'Redstone Dust',    'items', T.redstone_dust, { shape: 'cross', transparent: true, solid: false, hardness: 0.05 });
 regBlock(196,'Redstone Torch',   'items', T.redstone_torch, { shape: 'torch', transparent: true, solid: false, light: 8, hardness: 0.05, sound: 'wood' });
